@@ -19,10 +19,12 @@ export type RtkMode = 'light' | 'full'
 export const DEFAULT_MODE: RtkMode = 'light'
 const RUN_MS = 2000
 const VERSION = (stdout: string) => /^rtk \d/.test(stdout)
-// A shell's own line when the Bash tool cannot find rtk (bash, sh, dash, ksh, zsh, cmd), as a whole
-// line: a grep hit that quotes it (`./notes.txt:3:zsh: ...`, `./a:4:/bin/bash: ...`) is not one.
-const NOT_FOUND =
-  /^(?:[^\s:]*\/)?(?:ba|z|da|k)?sh: (?:line \d+: |\d+: )?rtk: (?:command )?not found\r?$|^zsh: command not found: rtk\r?$|^'rtk' is not recognized as an internal or external command/m
+// A shell's own line when the Bash tool cannot find rtk, as a whole line: bash, sh, dash, ksh (also
+// Git Bash's `C:/Program Files/Git/usr/bin/bash.exe: line 1: ...`), zsh (`zsh:1:`, `(eval):1:`), cmd.
+// The shell's path holds no `:` after its drive, so a grep hit (`./notes.txt:3:zsh: ...`) is not one.
+// shortcut: a quoted line with no file before it (`grep "rtk: command not found" one-file`) still counts (one rerun, rtk off); upgrade if that shows up in use.
+export const NOT_FOUND =
+  /^(?:[A-Za-z]:)?(?:[^:\n]*[\\/])?(?:(?:ba|z|da|k)?sh(?:\.exe)?: (?:line \d+: |\d+: )?rtk: (?:command )?not found|(?:zsh|\(eval\))(?::\d+)?: command not found: rtk)\r?$|^'rtk' is not recognized as an internal or external command/m
 // The rewrites the per-call check may allow: this many at most, the oldest dropped first.
 const KEEP = 200
 // rtk reads a repo's own filters only after `rtk trust`, which company never runs.

@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import { NOT_FOUND } from './rtk'
 
 const START = { cwd: '/repo', surface: 'terminal', isInteractive: true } as const
 const END = { reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } } as const
@@ -439,6 +440,54 @@ test('a grep hit that quotes the shell\'s line, on stdout or in an error\'s text
   expect(seen).toEqual(['rtk grep -rn "command not found: rtk" .', 'rtk grep -rn "command not found: rtk" missing'])
   await $.session.end({ ...END })
   expect(read('health').rtk).toMatchObject({ on: true, fails: 0 })
+})
+
+// zsh's own lines: under -c, and inside eval (the Bash tool's way), in merged stdout.
+for (const [line, exit] of [['zsh:1: command not found: rtk', 0], ['(eval):1: command not found: rtk', 127]] as const) {
+  test(`zsh cannot find rtk (\`${line}\`, exit ${exit}): the command runs again as typed, and rtk rests`, async ($, on) => {
+    quiet(on)
+    const read = state(on)
+    rtk(on)
+    perms(on)
+    const seen: string[] = []
+    on('tool.call', { tool: 'Bash' }, (_, e) => {
+      seen.push(e.command)
+      if (!e.command.startsWith('rtk ')) return { result: { stdout: 'ok\n', stderr: '', interrupted: false } } as never
+      const out = `${line}\n/repo\n`
+      return (exit ? { isError: true, result: `Exit code 127\n${out}`, text: `Exit code 127\n${out}` } : { result: { stdout: out, stderr: '', interrupted: false } }) as never
+    })
+    await $.session.start({ ...START })
+    await $.tool.call({ tool: 'Bash', command: 'git status' })
+    expect(seen).toEqual(['rtk git status', 'git status'])
+    await $.session.end({ ...END })
+    expect(read('health').rtk).toMatchObject({ on: false, off: 'not installed', fails: 0 })
+  })
+}
+
+test('not found: each shell\'s own line counts (Git Bash too); a grep hit that quotes one never does', () => {
+  const shell = [
+    '/bin/bash: line 1: rtk: command not found',
+    'bash: rtk: command not found',
+    '/usr/bin/bash: line 1: rtk: command not found',
+    'bash.exe: line 1: rtk: command not found',
+    'C:/Program Files/Git/usr/bin/bash.exe: line 1: rtk: command not found',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe: line 1: rtk: command not found',
+    '/bin/sh: 1: rtk: not found',
+    'zsh: command not found: rtk',
+    'zsh:1: command not found: rtk',
+    '(eval):1: command not found: rtk',
+    "'rtk' is not recognized as an internal or external command,",
+  ]
+  const hits = [
+    './notes.txt:3:zsh: command not found: rtk',
+    './notes.txt:4:/bin/bash: line 1: rtk: command not found',
+    './a:3:(eval):1: command not found: rtk',
+    'C:\\repo\\n.txt:3:bash: rtk: command not found',
+    'C:/repo/n.txt:3:/bin/bash: line 1: rtk: command not found',
+    'C:/repo/n.txt:3:zsh:1: command not found: rtk',
+  ]
+  expect(shell.filter((l) => !NOT_FOUND.test(`out\n${l}\nmore`))).toEqual([])
+  expect(hits.filter((l) => NOT_FOUND.test(`out\n${l}\nmore`))).toEqual([])
 })
 
 // `false` is not a form rtk may run any more (ruling): a read-only form that fails stands in for it.

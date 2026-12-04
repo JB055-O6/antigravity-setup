@@ -74,10 +74,10 @@ export function routeSpawn(i: {
     case 'code':
       return { model: 'sonnet', effort: 'medium', reason: 'code task' }
     case 'review':
-      return { model: 'opus', effort: 'max', reason: 'review task' }
+      return { model: 'opus', effort: 'high', reason: 'review task' }
     case 'architecture':
-      return { model: 'opus', effort: 'xhigh', reason: 'architecture task' }
+      return { model: 'opus', effort: 'high', reason: 'architecture task' }
     case 'research':
-      return { model: 'opus', effort: 'max', reason: 'research task (Fable needs usage credits; Opus max is in Pro)' }
+      return { model: 'opus', effort: 'high', reason: 'research task (Fable needs usage credits; Opus high is in Pro)' }
   }
 }

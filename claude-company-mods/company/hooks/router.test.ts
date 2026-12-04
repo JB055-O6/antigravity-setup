@@ -124,9 +124,9 @@ test('routeSpawn: general-purpose by class', () => {
   const r = (description: string) => routeSpawn({ ...base, description, prompt: '' })
   expect(r('Find the loader')).toMatchObject({ model: 'haiku', effort: 'medium' })
   expect(r('Fix the login test')).toMatchObject({ model: 'sonnet', effort: 'medium' })
-  expect(r('Security audit')).toMatchObject({ model: 'opus', effort: 'max' })
-  expect(r('Architecture of sync')).toMatchObject({ model: 'opus', effort: 'xhigh' })
-  expect(r('Research CRDTs')).toMatchObject({ model: 'opus', effort: 'max' })
+  expect(r('Security audit')).toMatchObject({ model: 'opus', effort: 'high', reason: 'review task' })
+  expect(r('Architecture of sync')).toMatchObject({ model: 'opus', effort: 'high', reason: 'architecture task' })
+  expect(r('Research CRDTs')).toMatchObject({ model: 'opus', effort: 'high', reason: expect.stringContaining('Opus high') })
   expect(r('Security audit')!.reason).toContain('review')
 })
 

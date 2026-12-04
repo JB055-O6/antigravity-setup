@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { createShared } from '../core'
 import { RTK } from '../pins'
-import { COMPANY, PONYTAIL, QUESTION, digestHex, loadFlag, mergeSettings, rtkFits, runSetup, setupStatus, unmergeSettings } from './setup'
+import { COMPANY, ENV_KEYS, PONYTAIL, QUESTION, digestHex, loadFlag, mergeSettings, rtkFits, runSetup, setupStatus, unmergeSettings } from './setup'
 
 const START = { cwd: '/repo', surface: 'terminal', isInteractive: true } as const
 const SETTINGS = '/home/me/.claude/settings.json'
@@ -154,10 +154,12 @@ test('Yes: one box at start, Company first, ponytail ultra, no allow rule, a bac
   expect(s.permissions).toEqual(JSON.parse(OLD).permissions)
   expect(w.files[SETTINGS]).not.toContain('Bash(rtk')
   expect(s.prependPlugins).toEqual([COMPANY, 'mine@local'])
-  expect(s.env).toEqual({ [PONYTAIL]: 'ultra' })
+  // OLD sets a model: it stays. The absent levers are set.
+  expect(s.env).toEqual({ [PONYTAIL]: 'ultra', ...ENV_KEYS })
+  expect(s.idleCompaction).toBe(false)
   expect(w.files[BAK]).toBe(OLD)
   expect(w.writes).toEqual([BAK, SETTINGS])
-  expect(w.held.setupAdded).toEqual({ plugins: [COMPANY], made: ['env'], ponytail: {} })
+  expect(w.held.setupAdded).toEqual({ plugins: [COMPANY], made: ['env'], ponytail: {}, keys: ['idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'] })
   expect(w.held.setup).toEqual({ state: 'done' })
   expect(w.notices.length).toBe(1)
   expect(w.notices[0]).toContain('Setup is done.')
@@ -358,7 +360,7 @@ test('no settings file: one is made with Company first, and no backup', async ($
   await $.session.start({ ...START })
   await settle()
   expect(w.writes).toEqual([SETTINGS])
-  expect(JSON.parse(w.files[SETTINGS]!)).toEqual({ prependPlugins: [COMPANY], env: { [PONYTAIL]: 'ultra' } })
+  expect(JSON.parse(w.files[SETTINGS]!)).toEqual({ prependPlugins: [COMPANY], model: 'sonnet', idleCompaction: false, env: { [PONYTAIL]: 'ultra', ...ENV_KEYS } })
   expect(w.notices[0]).not.toContain('A copy of your settings')
 })
 
@@ -366,9 +368,9 @@ test('mergeSettings keeps the order, adds Company once, and refuses what it cann
   const m = mergeSettings('{"permissions":{"allow":["a"]},"prependPlugins":["x","company@synced"]}')
   expect('refuse' in m).toBe(false)
   if ('refuse' in m) return
-  expect(JSON.parse(m.text)).toEqual({ permissions: { allow: ['a'] }, prependPlugins: ['x', COMPANY], env: { [PONYTAIL]: 'ultra' } })
-  expect(m.added).toEqual({ plugins: [], made: ['env'], ponytail: {} })
-  expect((mergeSettings('  \n') as { added: unknown }).added).toEqual({ plugins: [COMPANY], made: ['prependPlugins', 'env'], ponytail: {} })
+  expect(JSON.parse(m.text)).toEqual({ permissions: { allow: ['a'] }, prependPlugins: ['x', COMPANY], model: 'sonnet', idleCompaction: false, env: { [PONYTAIL]: 'ultra', ...ENV_KEYS } })
+  expect(m.added).toEqual({ plugins: [], made: ['env'], ponytail: {}, keys: ['model', 'idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'] })
+  expect((mergeSettings('  \n') as { added: unknown }).added).toEqual({ plugins: [COMPANY], made: ['prependPlugins', 'env'], ponytail: {}, keys: expect.any(Array) })
   expect(mergeSettings('[1]')).toEqual({ refuse: 'is not a JSON object' })
   expect(mergeSettings('{"prependPlugins":"x"}')).toEqual({ refuse: 'has a prependPlugins that is not a list' })
   expect(mergeSettings('{"env":["x"]}')).toEqual({ refuse: 'has an env that is not an object' })
@@ -383,8 +385,8 @@ test('undo takes out only the recorded additions; the person edits after setup s
   edited.theme = 'dark'
   const u = unmergeSettings(JSON.stringify(edited), m.added)
   if ('refuse' in u) throw new Error(u.refuse)
-  // Company and ponytail's mode.
-  expect(u.removed).toBe(2)
+  // Company, ponytail's mode, and the three levers OLD lacked (it sets a model).
+  expect(u.removed).toBe(5)
   expect(JSON.parse(u.text)).toEqual({ ...JSON.parse(OLD), permissions: { allow: ['Bash(npm test:*)', 'Bash(find:*)', 'Bash(make:*)'], deny: ['Bash(git push:*)'] }, theme: 'dark' })
   // A file setup made: undo leaves no empty lists behind.
   const fresh = mergeSettings(undefined)
@@ -460,7 +462,7 @@ test('ponytail: absent -> ultra and undo removes it; "full" -> ultra and undo gi
     const m = mergeSettings(text)
     if ('refuse' in m) throw new Error(m.refuse)
     const u = unmergeSettings(m.text, m.added) as { text: string }
-    return { env: JSON.parse(m.text).env, ponytail: m.added.ponytail, undone: JSON.parse(u.text) }
+    return { env: Object.fromEntries(Object.entries(JSON.parse(m.text).env).filter(([k]) => !(k in ENV_KEYS))), ponytail: m.added.ponytail, undone: JSON.parse(u.text) }
   }
   expect(round('{"env":{"X":"1"}}')).toEqual({ env: { X: '1', [PONYTAIL]: 'ultra' }, ponytail: {}, undone: { env: { X: '1' } } })
   expect(round(`{"env":{"${PONYTAIL}":"full"}}`)).toEqual({ env: { [PONYTAIL]: 'ultra' }, ponytail: { was: 'full' }, undone: { env: { [PONYTAIL]: 'full' } } })
@@ -609,4 +611,50 @@ test('the box names the settings change and the copy; each sentence has 20 words
     expect(sentence.split(/\s+/).length).toBeLessThanOrEqual(20)
     expect(/\b\w+ing\b/.test(sentence)).toBe(false)
   }
+})
+
+// Each lever: set when absent, kept when the person has it, undone exactly (task 14c).
+const LEVERS: [string, string, unknown, string][] = [
+  ['model', '{"model":"opus"}', 'opus', 'model'],
+  ['idleCompaction', '{"idleCompaction":true}', true, 'idleCompaction'],
+  ['CLAUDE_CODE_DISABLE_FAST_MODE', '{"env":{"CLAUDE_CODE_DISABLE_FAST_MODE":"0"}}', '0', 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
+  ['CLAUDE_CODE_GOAL_CHECKIN_MINUTES', '{"env":{"CLAUDE_CODE_GOAL_CHECKIN_MINUTES":"15"}}', '15', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'],
+]
+for (const [name, mine, value, key] of LEVERS) {
+  test(`lever ${name}: absent is set and undone; the person's own value is kept and never recorded`, () => {
+    const m = mergeSettings(mine)
+    if ('refuse' in m) throw new Error(m.refuse)
+    const s = JSON.parse(m.text)
+    const got = key.startsWith('env.') ? s.env[name] : s[name]
+    expect(got).toEqual(value)
+    expect(m.added.keys).not.toContain(key)
+    // The other three are set and recorded.
+    expect(m.added.keys?.length).toBe(3)
+    const u = unmergeSettings(m.text, m.added) as { text: string }
+    const back = JSON.parse(u.text)
+    expect(key.startsWith('env.') ? back.env[name] : back[name]).toEqual(value)
+    const fresh = mergeSettings('{}')
+    if ('refuse' in fresh) throw new Error(fresh.refuse)
+    expect(fresh.added.keys).toContain(key)
+    expect(JSON.parse(fresh.text)).toMatchObject(key.startsWith('env.') ? { env: { [name]: ENV_KEYS[name] } } : { [name]: name === 'model' ? 'sonnet' : false })
+  })
+}
+
+test('levers: undo leaves a lever the person changed after setup, and the record survives a second run', async ($, on) => {
+  const m = mergeSettings('{}')
+  if ('refuse' in m) throw new Error(m.refuse)
+  const later = JSON.parse(m.text)
+  later.model = 'opus'
+  later.env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES = '5'
+  const u = JSON.parse((unmergeSettings(JSON.stringify(later), m.added) as { text: string }).text)
+  expect(u).toEqual({ model: 'opus', env: { CLAUDE_CODE_GOAL_CHECKIN_MINUTES: '5' } })
+  const w = world(on, { rtk: true, graphify: 'present', files: { [SETTINGS]: '{}' } })
+  await $.session.start({ ...START })
+  await settle()
+  expect((w.held.setupAdded as { keys: string[] }).keys).toEqual(['model', 'idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'])
+  expect(w.notices[0]).toContain('It sets model, idleCompaction')
+})
+
+test('the box names the new levers in short sentences', () => {
+  for (const word of ['sonnet', 'fast mode', 'goal check-ins', 'idle compaction']) expect(QUESTION).toContain(word)
 })

@@ -1,0 +1,108 @@
+diff --git a/claude-company-mods/company/hooks/modules/rtk.module.test.ts b/claude-company-mods/company/hooks/modules/rtk.module.test.ts
+index bce8b0e..2ec219b 100644
+--- a/claude-company-mods/company/hooks/modules/rtk.module.test.ts
++++ b/claude-company-mods/company/hooks/modules/rtk.module.test.ts
+@@ -1,6 +1,6 @@
+ import type { On } from 'claude-code'
+ import { expect, mock, test } from 'claude-code/testing'
+-import { NOT_FOUND } from './rtk'
++import { cannotFindRtk } from './rtk'
+ 
+ const START = { cwd: '/repo', surface: 'terminal', isInteractive: true } as const
+ const END = { reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } } as const
+@@ -464,30 +464,46 @@ for (const [line, exit] of [['zsh:1: command not found: rtk', 0], ['(eval):1: co
+   })
+ }
+ 
+-test('not found: each shell\'s own line counts (Git Bash too); a grep hit that quotes one never does', () => {
++test('not found: each shell\'s own line counts (Git Bash and Ubuntu too); a grep hit or an indented quote never does', () => {
+   const shell = [
+     '/bin/bash: line 1: rtk: command not found',
+     'bash: rtk: command not found',
++    'bash: line 1: rtk: command not found',
+     '/usr/bin/bash: line 1: rtk: command not found',
+     'bash.exe: line 1: rtk: command not found',
+     'C:/Program Files/Git/usr/bin/bash.exe: line 1: rtk: command not found',
+     'C:\\Program Files\\Git\\usr\\bin\\bash.exe: line 1: rtk: command not found',
+     '/bin/sh: 1: rtk: not found',
++    'sh: 1: rtk: not found',
++    '/bin/dash: 1: rtk: not found',
+     'zsh: command not found: rtk',
+     'zsh:1: command not found: rtk',
++    '/bin/zsh:1: command not found: rtk',
+     '(eval):1: command not found: rtk',
+     "'rtk' is not recognized as an internal or external command,",
++    // Ubuntu's command_not_found_handle.
++    'rtk: command not found',
+   ]
+-  const hits = [
++  const quoted = [
+     './notes.txt:3:zsh: command not found: rtk',
+     './notes.txt:4:/bin/bash: line 1: rtk: command not found',
+     './a:3:(eval):1: command not found: rtk',
+     'C:\\repo\\n.txt:3:bash: rtk: command not found',
+     'C:/repo/n.txt:3:/bin/bash: line 1: rtk: command not found',
+     'C:/repo/n.txt:3:zsh:1: command not found: rtk',
++    // A diff context line, an indented commit message line, grep with no -n on a one-letter file.
++    ' /bin/bash: line 1: rtk: command not found',
++    '    /usr/bin/bash: line 1: rtk: command not found',
++    'a:zsh:1: command not found: rtk',
+   ]
+-  expect(shell.filter((l) => !NOT_FOUND.test(`out\n${l}\nmore`))).toEqual([])
+-  expect(hits.filter((l) => NOT_FOUND.test(`out\n${l}\nmore`))).toEqual([])
++  // Each line in merged stdout (exit 0) and in an exit-127 error's text, with LF and with CRLF.
++  const results = (line: string) =>
++    ['\n', '\r\n'].flatMap((nl) => {
++      const out = ['before', line, 'after'].join(nl)
++      return [{ result: { stdout: out, stderr: '', interrupted: false } }, { isError: true, result: `Exit code 127${nl}${out}`, text: `Exit code 127${nl}${out}` }]
++    })
++  expect(shell.filter((l) => !results(l).every(cannotFindRtk))).toEqual([])
++  expect(quoted.filter((l) => results(l).some(cannotFindRtk))).toEqual([])
+ })
+ 
+ // `false` is not a form rtk may run any more (ruling): a read-only form that fails stands in for it.
+diff --git a/claude-company-mods/company/hooks/modules/rtk.ts b/claude-company-mods/company/hooks/modules/rtk.ts
+index b76014c..65fd54d 100644
+--- a/claude-company-mods/company/hooks/modules/rtk.ts
++++ b/claude-company-mods/company/hooks/modules/rtk.ts
+@@ -20,11 +20,12 @@ export const DEFAULT_MODE: RtkMode = 'light'
+ const RUN_MS = 2000
+ const VERSION = (stdout: string) => /^rtk \d/.test(stdout)
+ // A shell's own line when the Bash tool cannot find rtk, as a whole line: bash, sh, dash, ksh (also
+-// Git Bash's `C:/Program Files/Git/usr/bin/bash.exe: line 1: ...`), zsh (`zsh:1:`, `(eval):1:`), cmd.
+-// The shell's path holds no `:` after its drive, so a grep hit (`./notes.txt:3:zsh: ...`) is not one.
++// Git Bash's `C:/Program Files/Git/usr/bin/bash.exe: line 1: ...`), zsh (`zsh:1:`, `(eval):1:`),
++// Ubuntu's bare `rtk: command not found`, cmd. A shell's path starts at a root or a drive and holds
++// no `:` after it, so a grep hit (`./notes.txt:3:zsh: ...`, `a:zsh:1: ...`) or an indented quote is not one.
+ // shortcut: a quoted line with no file before it (`grep "rtk: command not found" one-file`) still counts (one rerun, rtk off); upgrade if that shows up in use.
+-export const NOT_FOUND =
+-  /^(?:[A-Za-z]:)?(?:[^:\n]*[\\/])?(?:(?:ba|z|da|k)?sh(?:\.exe)?: (?:line \d+: |\d+: )?rtk: (?:command )?not found|(?:zsh|\(eval\))(?::\d+)?: command not found: rtk)\r?$|^'rtk' is not recognized as an internal or external command/m
++const NOT_FOUND =
++  /^(?:(?:[A-Za-z]:)?[\\/][^:\n]*[\\/])?(?:(?:ba|z|da|k)?sh(?:\.exe)?: (?:line \d+: |\d+: )?rtk: (?:command )?not found|(?:zsh|\(eval\))(?::\d+)?: command not found: rtk)\r?$|^rtk: command not found\r?$|^'rtk' is not recognized as an internal or external command/m
+ // The rewrites the per-call check may allow: this many at most, the oldest dropped first.
+ const KEEP = 200
+ // rtk reads a repo's own filters only after `rtk trust`, which company never runs.
+@@ -125,7 +126,7 @@ async function rtkCall($: EngineInterface, e: Parameters<Bash>[1], next: Paramet
+   // A rewrite runs rtk by its name in the Bash tool, whose PATH may lack the folder the probe found
+   // it in. The shell says so with or without an error (`rtk git status; pwd` ends 0). rtk rests for
+   // the rest of the session, and the command runs again as typed (every rewrite is a read-only form).
+-  if (NOT_FOUND.test(shellSaid(r))) {
++  if (cannotFindRtk(r)) {
+     rt.bin = undefined
+     setOff(ctx, 'not installed')
+     noteOf(ctx, 'off: the Bash tool cannot find rtk on its PATH')
+@@ -209,10 +210,10 @@ async function addGain($: EngineInterface, ctx: Ctx, rt: Rt, bin: string): Promi
+   rt.unread = false
+ }
+ 
+-// What a Bash run printed, read with no type: an error's text, or stdout and stderr (the engine
+-// merges stderr into stdout). NOT_FOUND takes only a shell's own whole line from it.
+-function shellSaid(r: unknown): string {
++// A Bash result, read with no type, where a shell said it cannot find rtk: in an error's text, or in
++// stdout and stderr (the engine merges stderr into stdout). Only a shell's own whole line counts.
++export function cannotFindRtk(r: unknown): boolean {
+   const v = r as { text?: unknown; result?: unknown } | undefined
+   const rec = (typeof v?.result === 'object' && v.result !== null ? v.result : {}) as { stdout?: unknown; stderr?: unknown }
+-  return [v?.text, v?.result, rec.stdout, rec.stderr].filter((x): x is string => typeof x === 'string').join('\n')
++  return NOT_FOUND.test([v?.text, v?.result, rec.stdout, rec.stderr].filter((x): x is string => typeof x === 'string').join('\n'))
+ }

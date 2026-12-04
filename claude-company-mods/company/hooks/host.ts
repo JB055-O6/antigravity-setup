@@ -26,7 +26,8 @@ export async function restorePanel($: EngineInterface, st: Shared): Promise<void
   if (!st.crew) st.crew = p.crew
   if (!st.dirs.length && p.directives.length) {
     st.dirs = p.directives
-    st.directives = directivesNote(Object.fromEntries(p.directives.filter((d) => d.on).map((d) => [d.name, true])))
+    // The stored list is the leader's state, not plugin presence: the note comes from the note stored beside it.
+    if (typeof p.directivesNote === 'string') st.directives = p.directivesNote
   }
   // A stored line of the wrong shape is dropped.
   const log = Array.isArray(p.log) ? p.log.filter(isLine) : []
@@ -63,6 +64,7 @@ export function showStatus($: EngineInterface, st: Shared): void {
     crewTotal: CREW.length,
     roster: CREW.map((a) => ({ name: a.name, model: a.model, effort: a.effort, does: a.does })),
     directives: st.dirs,
+    ...(st.directives ? { directivesNote: st.directives } : {}),
     ...(st.windows.fiveHour !== undefined ? { fiveHour: st.windows.fiveHour } : {}),
     ...(st.windows.week !== undefined ? { week: st.windows.week } : {}),
     economy: st.economy,

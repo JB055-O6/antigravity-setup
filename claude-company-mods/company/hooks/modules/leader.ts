@@ -60,20 +60,28 @@ export async function buildTexts($: EngineInterface, roots: Record<string, strin
   const { text, source } = await loadSavers($, roots)
   const main = mainSection(text, ctx.shared.lines, ctx.caps.section ?? MAIN_CAP)
   const sub = subagentBlock(text, ctx.shared.lines)
+  if (main.length > (ctx.caps.section ?? MAIN_CAP)) noteOf(ctx, `main section is ${main.length} chars, over its cap`)
   if (sub.length > (ctx.caps.subagentBlock ?? SUB_CAP)) noteOf(ctx, `subagent block is ${sub.length} chars, over its cap`)
   return { built: true, main, sub, source }
 }
 
-// The texts of this session: from $.state when built, else built now.
-async function built($: EngineInterface, ctx: Ctx, roots: Record<string, string>): Promise<StoredLeader> {
-  let v = await read($, leaderAtom)
-  if (!v.built) {
-    const mine = await buildTexts($, roots, ctx)
-    // A second build that raced this one keeps the first one's text.
-    await update($, leaderAtom, (cur) => (cur.built ? cur : mine))
-    v = await read($, leaderAtom)
+// Where the texts of this session are kept between loads: $.state in a session, a plain object in a test.
+export type Store = { get: () => Promise<StoredLeader>; put: (mine: StoredLeader) => Promise<StoredLeader> }
+
+export function leaderStore($: EngineInterface): Store {
+  return {
+    get: () => read($, leaderAtom),
+    // A second build that raced this one keeps the first one's text; the value that stands comes back.
+    put: (mine) => update($, leaderAtom, (cur) => (cur.built ? cur : mine)),
   }
+}
+
+// The texts of this session: this load's copy, else the store's, else built now (and stored).
+export async function built($: EngineInterface, ctx: Ctx, roots: Record<string, string>, store: Store): Promise<StoredLeader> {
   const l = ctx.shared.leader
+  if (l.built && l.main !== undefined && l.sub !== undefined && l.source !== undefined) return { built: true, main: l.main, sub: l.sub, source: l.source }
+  let v = await store.get()
+  if (!v.built) v = await store.put(await buildTexts($, roots, ctx))
   l.built = true
   l.main = v.main
   l.sub = v.sub
@@ -82,7 +90,7 @@ async function built($: EngineInterface, ctx: Ctx, roots: Record<string, string>
 }
 
 async function leaderCompose($: EngineInterface, e: Parameters<Compose>[1], next: Parameters<Compose>[2], ctx: Ctx, roots: Record<string, string>) {
-  const text = (await built($, ctx, roots)).main
+  const text = (await built($, ctx, roots, leaderStore($))).main
   // Before next: audit, beneath, measures this render with it.
   ctx.shared.ownSections[ID] = text.length
   const result = await next(e)
@@ -98,7 +106,7 @@ async function leaderCompose($: EngineInterface, e: Parameters<Compose>[1], next
 // Not for forks, teammates, resumes or workflow agents. The id is known only in the result.
 async function leaderSpawn($: EngineInterface, e: Parameters<Spawn>[1], next: Parameters<Spawn>[2], ctx: Ctx, roots: Record<string, string>) {
   if (e.fork || e.isTeammate || e.resume || e.workflow || typeof e.prompt !== 'string' || e.prompt.includes(GOAL_LINE)) return next(e)
-  const result = await addBlock(e, next, ctx, (await built($, ctx, roots)).sub)
+  const result = await addBlock(e, next, ctx, (await built($, ctx, roots, leaderStore($))).sub)
   void save($, ctx.shared)
   return result
 }

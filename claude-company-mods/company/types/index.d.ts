@@ -6,6 +6,8 @@ export type Panel = {
   crewTotal: number
   roster: { name: string; model: string; effort: string; does: string }[]
   directives: { name: string; on: boolean; why?: string }[]
+  // The status line's plugin-presence note ("directives 3/4, missing X"), kept so a reload shows the same.
+  directivesNote?: string
   fiveHour?: number
   week?: number
   economy: boolean

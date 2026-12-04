@@ -465,3 +465,22 @@ test('graph: the hint is one line of at most 320 chars, and only with a graph', 
   expect(hint.length).toBeLessThanOrEqual(320)
   expect(graphHint(false)).toBe('')
 })
+
+const COMPOSE = { model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] } as const
+const SECTION = ($: any) => $.prompt.compose(COMPOSE).then((r: { sections: { id: string; text: string }[] }) => r.sections.find((s) => s.id === 'company:leader')!.text)
+
+test('graph: with graph.json at start the leader section holds the graph hint; with none, no hint', async ($, on) => {
+  on('prompt.compose', () => ({ sections: [] }))
+  world(on, { files: { [GRAPH]: '{"nodes":[]}' } })
+  await $.session.start({ ...START })
+  await settle()
+  expect(await SECTION($)).toContain(graphHint(true))
+})
+
+test('graph: with no graph.json at start, the leader section has no graph hint', async ($, on) => {
+  on('prompt.compose', () => ({ sections: [] }))
+  world(on, {})
+  await $.session.start({ ...START })
+  await settle()
+  expect(await SECTION($)).not.toContain('Code graph:')
+})

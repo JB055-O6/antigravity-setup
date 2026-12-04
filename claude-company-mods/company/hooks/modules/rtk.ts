@@ -89,6 +89,7 @@ async function rtkStart($: EngineInterface, e: Parameters<Start>[1], next: Param
   }
   const mode = await $.env.get('COMPANY_RTK_MODE').catch(unset)
   rt.mode = mode === 'off' || mode === 'light' || mode === 'full' ? mode : DEFAULT_MODE
+  ctx.shared.rtkMode = rt.mode
   // Before any return below: a line from an earlier start must not stay.
   leaderLine(ctx, 'rtk', '')
   const windows = await $.session.info().then((i) => i.platform === 'windows', () => false)

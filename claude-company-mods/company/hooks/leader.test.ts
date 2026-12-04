@@ -64,6 +64,14 @@ test('subagent block: goal line first, report rule, compact savers, no i-have-ad
   expect(sub.endsWith('graph: hint.')).toBe(true)
 })
 
+test('the rtk line is in the main section and not in the subagent block', () => {
+  const lines = { rtk: 'RTK is on: line.', graph: 'graph: hint.' }
+  expect(mainSection({ ...BUNDLED }, lines)).toContain('RTK is on: line.')
+  const sub = subagentBlock({ ...BUNDLED }, lines)
+  expect(sub).not.toContain('RTK is on')
+  expect(sub).toContain('graph: hint.')
+})
+
 test('over the cap, headroom goes compact first, then caveman, then i-have-adhd; a text is whole or compact', () => {
   const base = mainSection(fake({ headroom: 1 }), {}).length
   const t = fake({ ponytail: 3000, caveman: 2000, headroom: 6000, 'i-have-adhd': 7000 })

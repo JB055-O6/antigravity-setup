@@ -52,6 +52,8 @@ export type Shared = {
   setup: { state: SetupState; reason?: string; running: boolean }
   // Module lines for the leader's texts (graph hint, rtk line ...), by module id; leaderLine fills it.
   lines: Record<string, string>
+  // rtk's mode this session (the rtk module sets it at start); the pane shows "mode off".
+  rtkMode?: 'off' | 'light' | 'full'
   // The leader's texts (built once a session; the same bytes after a reload, from $.state), where each saver
   // text came from, and the ids of the subagents that got the block.
   leader: { built: boolean; main?: string; sub?: string; source?: Record<SaverId, 'installed' | 'bundled'>; agents: Set<string> }

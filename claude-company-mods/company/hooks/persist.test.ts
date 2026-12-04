@@ -212,14 +212,14 @@ test('a step that comes first after a reload is governed from stored economy and
   const { statuses } = engine(on)
   store(on, { meter: { sessionId: 's1', economy: true, economySince: 1000, lastFiveHour: 88, lastWeek: 40 } })
   on('session.id', () => ({ value: 's1' }))
-  const dirs = ['ponytail', 'i-have-adhd', 'headroom', 'caveman'].map((name) => ({ name, on: true }))
+  const dirs = ['ponytail', 'i-have-adhd', 'headroom', 'caveman'].map((name) => ({ name, on: true, why: 'leader' }))
   // A hot reload fires no session.start: the step is the first event of the new load.
   const held = state(on, {
     panel: {
       value: {
         shape: 'panel-2',
         value: {
-          version: '0.11.0', crew: 5, crewTotal: 5, roster: [], directives: dirs, economy: true, routed: 0, governed: 0, diet: 0,
+          version: '0.11.0', crew: 5, crewTotal: 5, roster: [], directives: dirs, directivesNote: 'directives 3/4, missing ponytail', economy: true, routed: 0, governed: 0, diet: 0,
           log: [{ n: 3, kind: 'start', text: 'company 0.11.0 on' }], runs: [],
         },
       },
@@ -233,7 +233,9 @@ test('a step that comes first after a reload is governed from stored economy and
   expect(pane).toMatchObject({ version: '0.11.0', crew: 5, directives: dirs, economy: true, fiveHour: 88, week: 40 })
   expect((pane.log as Array<{ n: number; text: string }>).map((l) => l.n)).toEqual([3, 4])
   expect(statuses[statuses.length - 1]!.startsWith('ECONOMY · company · 5h 88% · week 40%')).toBe(true)
-  expect(statuses[statuses.length - 1]).toContain('directives 4/4')
+  // The note is plugin presence as stored, never the leader's own state: 3/4 stays 3/4.
+  expect(statuses[statuses.length - 1]).toContain('directives 3/4, missing ponytail')
+  expect(statuses[statuses.length - 1]).not.toContain('directives 4/4')
 })
 
 test('a hanging store read does not stall a spawn', async ($, on) => {

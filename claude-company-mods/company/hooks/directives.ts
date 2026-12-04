@@ -5,14 +5,16 @@ export const DIRECTIVE_PLUGINS = ['ponytail', 'i-have-adhd', 'headroom', 'cavema
 
 // The six things the leader carries or uses: the four savers (on while the leader is on; the why says
 // whether the text is the installed plugin's or the bundled copy), then rtk and graphify (on, or why not).
-export function directiveState(s: Pick<Shared, 'health' | 'leader'>): { name: string; on: boolean; why: string }[] {
+export function directiveState(s: Pick<Shared, 'health' | 'leader' | 'rtkMode'>): { name: string; on: boolean; why: string }[] {
   const lead = s.health.leader.on
   const saver = (name: string) => ({ name, on: lead, why: s.leader.source?.[name as SaverId] === 'bundled' ? 'leader (bundled copy)' : 'leader' })
   const tool = (name: string, id: 'rtk' | 'graph') => {
     const h = s.health[id]
     return { name, on: h.on, why: h.on ? 'on' : (h.off ?? 'off') }
   }
-  return [...DIRECTIVE_PLUGINS.map(saver), tool('rtk', 'rtk'), tool('graphify', 'graph')]
+  const rtk = tool('rtk', 'rtk')
+  const rtkOff = rtk.on && s.rtkMode === 'off'
+  return [...DIRECTIVE_PLUGINS.map(saver), rtkOff ? { name: 'rtk', on: false, why: 'mode off' } : rtk, tool('graphify', 'graph')]
 }
 
 // One status note: "directives 4/4" or "directives 3/4, missing ponytail".

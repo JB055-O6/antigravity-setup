@@ -30,6 +30,12 @@ test('directiveState: six items, the four savers by the leader, then rtk and gra
     { name: 'rtk', on: false, why: 'not installed' },
     { name: 'graphify', on: true, why: 'on' },
   ])
+  // rtk found but its mode is off (the default): not on, and the pane says why.
+  s.health.rtk = { on: true, fails: 0, streak: 0 }
+  s.rtkMode = 'off'
+  expect(directiveState(s)[4]).toEqual({ name: 'rtk', on: false, why: 'mode off' })
+  s.rtkMode = 'light'
+  expect(directiveState(s)[4]).toEqual({ name: 'rtk', on: true, why: 'on' })
   s.health.leader.on = false
   expect(directiveState(s).slice(0, 4).every((d) => !d.on)).toBe(true)
 })

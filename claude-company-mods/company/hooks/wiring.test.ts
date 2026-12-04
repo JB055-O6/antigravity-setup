@@ -72,7 +72,7 @@ test('routed spawns are sent on with the model, and tallied', async ($, on) => {
   expect(seen[0]!.model).toBe('haiku')
   expect(seen[1]!.model).toBe('sonnet')
   expect(statuses).toEqual([
-    // Each spawn also took the context diet's report block (the ` · n diet` suffix).
+    // The leader's block is not a diet cut: the line has no ` · n diet` suffix.
     'company · 1 subagents routed · 0 efforts governed',
     'company · 2 subagents routed · 0 efforts governed',
   ])

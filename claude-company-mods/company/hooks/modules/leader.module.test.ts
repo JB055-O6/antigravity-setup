@@ -6,7 +6,7 @@ import { GOAL_LINE, MAIN_CAP, SUB_CAP, leaderLine, subagentBlock } from '../lead
 import { SKILL_MD } from '../fixtures/skills'
 import { BUNDLED, ponytailUltra } from '../savers'
 import { MODULE_META } from '.'
-import { addBlock, buildTexts, noteRoot } from './leader'
+import { addBlock, built, buildTexts, noteRoot, type Store } from './leader'
 
 const ENGINE = { plugin: 'engine', tier: 'core' } as const
 const COMPOSE = { model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: ['Bash'], outputStyle: null, traits: [] } as const
@@ -100,12 +100,15 @@ test('spawn: the block goes in once; a prompt that has it gets none; the router 
   expect(ledger(held).leader!.acted).toBe(1)
 })
 
-test('spawn before any compose builds the texts first, with the same bytes the compose then gives', async ($, on) => {
+test('spawn before any compose builds the texts first; the compose then gives the same bytes', async ($, on) => {
   quiet(on)
   const seen = spawns(on)
   await $.agent.spawn({ ...SPAWN })
   expect(seen[0]!.prompt).toContain(GOAL_LINE)
   expect(seen[0]!.prompt.endsWith(subagentBlock(BUNDLED, {}))).toBe(true)
+  const text = (await $.prompt.compose(COMPOSE)).sections[1]!.text
+  expect(text.startsWith(GOAL_LINE)).toBe(true)
+  expect(text.length).toBeGreaterThan(MAIN_CAP / 2)
 })
 
 test('spawn: a fork, teammate, resume or workflow agent gets no block', async ($, on) => {
@@ -161,7 +164,7 @@ function fsOf(files: Record<string, string>): EngineInterface {
   return { fs } as unknown as EngineInterface
 }
 
-test('buildTexts: an installed saver text goes into both texts; one missing file gives that saver its bundled copy', async () => {
+test('buildTexts: an installed saver text goes into the main text, a module line into both; a missing file gives its bundled copy', async () => {
   const ctx: Ctx = { id: 'leader', caps: { section: MAIN_CAP, subagentBlock: SUB_CAP, lines: 1200 }, shared: createShared(MODULE_META.map((m) => m.id)) }
   leaderLine(ctx, 'graph', 'graph: a hint.')
   const md = SKILL_MD.caveman.replace('User want simple talk.', 'User want simple talk. EXTRA.')
@@ -174,4 +177,35 @@ test('buildTexts: an installed saver text goes into both texts; one missing file
   expect(out.sub).toContain('graph: a hint.')
   expect(out.sub).not.toContain('EXTRA.')
   expect(out.source).toEqual({ caveman: 'installed', headroom: 'bundled', ponytail: 'bundled', 'i-have-adhd': 'bundled' })
+})
+
+// A store in memory, as $.state holds the atom for a session.
+function memoryStore(): Store & { held: () => unknown } {
+  let v: StoredLeaderT = { built: false, main: '', sub: '', source: { caveman: 'bundled', headroom: 'bundled', ponytail: 'bundled', 'i-have-adhd': 'bundled' } }
+  return { get: async () => v, put: async (mine) => (v = v.built ? v : mine), held: () => v }
+}
+type StoredLeaderT = Parameters<Store['put']>[0]
+
+test('built: a plugin file that changes mid-session, and a reload, give the stored bytes', async () => {
+  const root = '/leader-t2/caveman'
+  const file = `${root}/skills/caveman/SKILL.md`
+  const files: Record<string, string> = { [file]: SKILL_MD.caveman }
+  const eng = fsOf(files)
+  const store = memoryStore()
+  const mk = (): Ctx => ({ id: 'leader', caps: {}, shared: createShared(MODULE_META.map((m) => m.id)) })
+  const ctx = mk()
+  const one = await built(eng, ctx, { caveman: root }, store)
+  expect(one.source.caveman).toBe('installed')
+  // The plugin updates its SKILL.md.
+  files[file] = SKILL_MD.caveman.replace('User want simple talk.', 'User want NEW talk.')
+  expect(await built(eng, ctx, { caveman: root }, store)).toEqual(one)
+  // A reload: a new load with a blank Shared and no roots meets the stored texts.
+  const again = await built(eng, mk(), {}, store)
+  expect(again.main).toBe(one.main)
+  expect(again.sub).toBe(one.sub)
+  expect(one.main).not.toContain('NEW talk.')
+  // Even a store that is written first by another load wins the race: the first text stands.
+  const raced = memoryStore()
+  await raced.put({ ...one, main: 'FIRST' })
+  expect((await built(eng, mk(), { caveman: root }, raced)).main).toBe('FIRST')
 })

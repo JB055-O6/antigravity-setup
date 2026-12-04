@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { createShared, type Shared } from '../core'
 import { MODULE_META } from '.'
 import { registerAudit } from './audit'
+import { registerLeader } from './leader'
 
 const SECTIONS = [
   { id: 'intro', text: 'a'.repeat(300), scope: 'shared' },
@@ -24,14 +25,11 @@ function copies(on: On, withLeader: boolean) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   mock.env(on, { COMPANY_OFF: 'audit,leader' })
   const shared: Shared = createShared(MODULE_META.map((m) => m.id))
-  // Stands for a module above audit that adds one section and says so (the leader does this): audit sits
-  // beneath it, so it never sees the section in the list and counts it from ownSections.
+  // The real leader, with its texts already built in this Shared (so it reads no $.state, which a test file's
+  // own hooks cannot). Audit sits beneath it and counts its section from ownSections.
   if (withLeader) {
-    on('prompt.compose', {}, async (_, e, next) => {
-      shared.ownSections['company:leader'] = 9000
-      const r = await next(e)
-      return { sections: [...r.sections, { id: 'company:leader', text: 'L'.repeat(9000), scope: 'session' as const }] }
-    })
+    Object.assign(shared.leader, { built: true, main: 'L'.repeat(9000), sub: 'S', source: { caveman: 'bundled', headroom: 'bundled', ponytail: 'bundled', 'i-have-adhd': 'bundled' } })
+    registerLeader(on, { id: 'leader', caps: {}, shared })
   }
   registerAudit(on, { id: 'audit', caps: {}, shared })
   const engine: { sections: readonly PromptComposeSection[] } = { sections: SECTIONS }

@@ -54,5 +54,7 @@ export function mainSection(t: Record<SaverId, string>, lines: Record<string, st
 // What each subagent gets: goal line, report rule, the compact saver lines, the module lines. No i-have-adhd:
 // a subagent reports to the manager, not the client. Full saver texts stay in the main section (spec 13.4).
 export function subagentBlock(_t: Record<SaverId, string>, lines: Record<string, string>): string {
-  return [GOAL_LINE, REPORT_RULE, COMPACT.caveman, COMPACT.headroom, COMPACT.ponytail, ...joinLines(lines)].join('\n\n')
+  // No rtk line: rtk skips every subagent call, so the line would only cost tokens.
+  const { rtk: _rtk, ...rest } = lines
+  return [GOAL_LINE, REPORT_RULE, COMPACT.caveman, COMPACT.headroom, COMPACT.ponytail, ...joinLines(rest)].join('\n\n')
 }

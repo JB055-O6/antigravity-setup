@@ -34,49 +34,82 @@ export function cutOutput(
 }
 
 // Test/log mode: a test runner's output over TEST_OVER chars keeps the last TEST_TAIL lines and up to
-// TEST_KEEP earlier lines that look like a failure (the first ones, in order).
+// TEST_KEEP earlier lines that look like a failure (the last ones, in order), all within a cap.
 export const TEST_OVER = 8192
 const TEST_TAIL = 100
 const TEST_KEEP = 200
 const TEST_LINE = /fail|error|exception|traceback|fatal|assert/i
-const RUNNER = /^(?:(?:npm|pnpm|yarn)\s+(?:run\s+)?test|pytest|python3?\s+-m\s+pytest|go\s+test|cargo\s+test|(?:\S*\/)?phpunit|(?:\S*\/)?artisan\s+test)(?:\s|$)/
+const RUNNER = new RegExp(
+  '^(?:(?:npm|pnpm|yarn)\\s+(?:run\\s+)?test(?::\\S+)?|pytest|python3?(?:\\.\\d+)?\\s+-m\\s+pytest|go\\s+test|cargo\\s+test' +
+    '|(?:\\S*/)?(?:phpunit|pest)|(?:\\S*/)?artisan\\s+test|(?:\\S*/)?sail\\s+test|jest|vitest(?:\\s+run)?)(?:\\s|$)',
+)
+// A segment after the runner that cannot change what the person wants from the output.
+const TRIVIAL = /^(?:echo\b.*|true|:|exit(?:\s+\d+)?)$/
+const WRAPPER = /^(?:docker|docker-compose|sail|(?:\S*\/)?sail)$/
 
-// A command that runs a test runner. A chain (`&&`, `||`, `;`) counts only when its last segment
-// is the chain's one runner. shortcut: splits on operators even inside quotes, fine for a guess.
+// A command that runs a test runner. A chain (`&&`, `||`, `;`) counts only when it holds one runner
+// and only trivial segments (`echo $?`, `true`, `exit 1`) follow it.
+// shortcut: splits on operators even inside quotes, so a quoted `;` can mis-detect; harmless, since
+// only exit-0 output over 8 KB is cut and the full output is saved. Upgrade with a real shell parser.
 export function isTestRun(command: string): boolean {
-  const segs = command.split(/&&|\|\||;|\n/).map(runnerOf)
-  return segs.filter(Boolean).length === 1 && segs[segs.length - 1] === true
+  const segs = command.split(/&&|\|\||;|\n/).map((x) => x.replace(/^[\s(]+|[\s)]+$/g, ''))
+  const at = segs.findIndex(runnerOf)
+  return at >= 0 && !segs.some((x, i) => i !== at && runnerOf(x)) && segs.slice(at + 1).every((x) => TRIVIAL.test(x))
 }
 
-// True when the segment, after `env VAR=x`, `npx`, `uv run` and `php`, starts with a runner.
+// True when the segment, after `time`, `timeout N`, `env VAR=x`, `npx`, `uv run` and `php [-d x]`,
+// starts with a runner. After docker or sail, a runner at any later word counts.
 function runnerOf(seg: string): boolean {
   const w = seg.trim().split(/\s+/)
+  if (WRAPPER.test(w[0] ?? '')) return direct([...w]) || w.some((_, i) => i > 0 && direct(w.slice(i)))
+  return direct(w)
+}
+
+function direct(w: string[]): boolean {
   for (;;) {
     const a = w[0] ?? ''
-    if (a === 'env' || a === 'npx' || a === 'php' || /^\w+=/.test(a)) w.shift()
+    if (a === 'env' || a === 'npx' || a === 'php' || a === 'time' || /^\w+=/.test(a)) w.shift()
+    else if (a === 'timeout') w.splice(0, w[1]?.startsWith('-') ? 3 : 2)
+    else if (a === '-d') w.splice(0, 2)
     else if (a === 'uv' && w[1] === 'run') w.splice(0, 2)
     else break
   }
   return RUNNER.test(w.join(' '))
 }
 
-// Over TEST_OVER chars: a note, the failure lines from before the tail, then the last 100 lines.
-// Unchanged when that would not make the text shorter.
+// Over TEST_OVER chars: a note, the failure lines from before the tail, then the last 100 lines,
+// all within `cap` chars (the tail first, then failure lines newest first). Unchanged when that
+// would not make the text shorter.
 export function cutTestOutput(
   text: string,
   path: string | undefined,
+  cap: number = BASH_CAP.over,
 ): { text: string; cut: boolean; originalChars: number; keptChars: number } {
   const whole = { text, cut: false, originalChars: text.length, keptChars: text.length }
-  if (text.length <= TEST_OVER) return whole
-  const lines = text.split('\n')
+  if (text.length <= Math.min(TEST_OVER, cap)) return whole
+  // A final newline is not a line: the tail holds 100 real lines.
+  const end = text.endsWith('\n') ? '\n' : ''
+  const lines = (end ? text.slice(0, -1) : text).split('\n')
   const early = lines.slice(0, Math.max(0, lines.length - TEST_TAIL))
-  const kept: string[] = []
+  const tail = lines.slice(early.length)
+  const room = cap - (path?.length ?? 9) - 70
+  // Tail first; if it alone is over the room, the oldest tail lines go.
+  let tailChars = tail.reduce((n, l) => n + l.length + 1, 0)
+  while (tail.length > 1 && tailChars > room) tailChars -= tail.shift()!.length + 1
+  const matches: string[] = []
   for (const l of early) {
     const m = TEST_LINE.exec(l)
-    if (m && kept.length < TEST_KEEP) kept.push(windowOf(l, m.index))
+    if (m) matches.push(windowOf(l, m.index))
   }
-  const note = `[company: ${early.length - kept.length} lines cut. Full output: ${path ?? 'not saved'}]\n`
-  const out = note + kept.map((l) => `${l}\n`).join('') + lines.slice(early.length).join('\n')
+  const kept: string[] = []
+  let used = tailChars
+  for (const l of matches.slice(-TEST_KEEP).reverse()) {
+    if (used + l.length + 1 > room) break
+    kept.unshift(l)
+    used += l.length + 1
+  }
+  const note = `[company: ${lines.length - tail.length - kept.length} lines cut. Full output: ${path ?? 'not saved'}]\n`
+  const out = note + kept.map((l) => `${l}\n`).join('') + tail.join('\n') + end
   return out.length < text.length ? { text: out, cut: true, originalChars: text.length, keptChars: out.length } : whole
 }
 

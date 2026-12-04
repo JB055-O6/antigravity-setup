@@ -14,7 +14,8 @@ const REARM = 50
 const nudged = new WeakSet<Shared>()
 const IDLE_MS = 60 * 60_000
 const IDLE_TOKENS = 100_000
-// When each session's previous prompt came, in clock ms; a gap shows its toast once because the clock moves on at every prompt.
+// shortcut: kept in memory only, so a resumed session or a hot reload has no earlier prompt and never toasts; persist it when core.ts allows.
+// When each session's previous prompt or main turn end came, in clock ms; a gap shows its toast once because the clock moves on at every prompt.
 const lastPrompt = new WeakMap<Shared, number>()
 
 export function registerNudge(on: On, ctx: Ctx): void {
@@ -40,6 +41,12 @@ async function nudgeComplete($: EngineInterface, e: Parameters<Complete>[1], nex
   const r = await next(e)
   // A subagent has its own context; the person compacts only the main one.
   if (e.agentId !== undefined) return r
+  // The cache is warm until the turn ends: a long turn is no idle gap.
+  try {
+    lastPrompt.set(ctx.shared, Number(await $.clock.now()))
+  } catch {
+    // No clock: the next prompt stamps it.
+  }
   let percent: number | undefined
   try {
     const c = (await $.session.usage()).context
@@ -67,7 +74,7 @@ async function nudgeComplete($: EngineInterface, e: Parameters<Complete>[1], nex
 async function nudgeSubmit($: EngineInterface, e: Parameters<Submit>[1], next: Parameters<Submit>[2], ctx: Ctx) {
   const r = await next(e)
   // A prompt the person does not see as typed does not move the clock.
-  if (e.isMeta) return r
+  if (r.drop !== undefined || e.isMeta) return r
   const st = ctx.shared
   let tokens: number | undefined
   let now: number
@@ -80,7 +87,8 @@ async function nudgeSubmit($: EngineInterface, e: Parameters<Submit>[1], next: P
   }
   const was = lastPrompt.get(st)
   lastPrompt.set(st, now)
-  if (was !== undefined && now - was > IDLE_MS && (tokens ?? 0) > IDLE_TOKENS) {
+  const person = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
+  if (person && was !== undefined && now - was > IDLE_MS && (tokens ?? 0) > IDLE_TOKENS) {
     try {
       $.ui.toast('Long break: write a short hand-off, then /clear. The next request re-writes the whole cache.')
     } catch {

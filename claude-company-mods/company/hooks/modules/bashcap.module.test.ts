@@ -24,7 +24,7 @@ function quiet(on: On) {
 }
 
 // Bash answers `stdout` (with `rec` beside it); the scratchpad is /sp unless `sp` says otherwise.
-function engine(on: On, stdout: string, o: { sp?: string | null; writeFails?: boolean; rec?: object } = {}) {
+function engine(on: On, stdout: string, o: { sp?: string | null; writeFails?: boolean; rec?: object; error?: boolean; saved?: string; size?: number; readFails?: boolean } = {}) {
   const writes: Array<{ path: string; text: string }> = []
   const sp = o.sp === undefined ? '/sp' : o.sp
   on('session.info', () => ({ value: { transcriptPath: '', ...(sp === null ? {} : { scratchpadDir: sp }) } }))
@@ -33,7 +33,16 @@ function engine(on: On, stdout: string, o: { sp?: string | null; writeFails?: bo
     writes.push({ path: e.path, text: e.text })
     return { value: undefined }
   })
-  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout, stderr: '', interrupted: false, ...o.rec } }) as never)
+  if (o.error) on('tool.call', { tool: 'Bash' }, () => ({ isError: true, result: stdout, text: stdout }) as never)
+  else on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: o.saved === undefined ? stdout : stdout.slice(0, 2000), stderr: '', interrupted: false, ...o.rec } }) as never)
+  // An engine-saved output: the file holds `stdout`.
+  if (o.saved !== undefined) {
+    on('fs.stat', () => ({ value: { size: o.size ?? stdout.length } }) as never)
+    on('fs.read', () => {
+      if (o.readFails) throw new Error('EACCES')
+      return { value: stdout } as never
+    })
+  }
   return writes
 }
 
@@ -227,7 +236,7 @@ test('test mode: a runner with 9 KB output keeps failures and the last 100 lines
   expect(ledger().bashcap).toEqual({ added: 0, saved: estimateTokens(stdout.length - got.stdout.length), acted: 1 })
 })
 
-test('test mode: 8,192 chars pass unchanged; a non-runner of 9 KB is not cut', async ($, on) => {
+test('test mode: 8,192 chars pass unchanged and nothing is written', async ($, on) => {
   quiet(on)
   const small = lines(8192)
   const writes = engine(on, small)
@@ -242,4 +251,83 @@ test('test mode: two runners in a chain leave a 9 KB output to the normal cap (u
   expect((await run($, 'npm test && pytest')).stdout).toBe(out)
   expect((await run($, 'make test')).stdout).toBe(out)
   expect(writes).toEqual([])
+})
+
+test('test mode: a failing run (isError) is cut, and stays an error', async ($, on) => {
+  quiet(on)
+  const stdout = lines(3000) + '\nFAIL src/a.test.ts\n' + lines(6000, 400) + lines(2000, 90_000)
+  const writes = engine(on, stdout, { error: true })
+  const r = await $.tool.call({ tool: 'Bash', command: 'pytest' })
+  expect(r.isError).toBe(true)
+  expect(r.text).toMatch(/^\[company: \d+ lines cut\. Full output: \/sp\/company-out\/[\w-]+\.txt\]\nFAIL src\/a\.test\.ts\n/)
+  expect((r.text ?? '').length).toBeLessThan(3000)
+  expect(writes[0]!.text).toBe(stdout)
+})
+
+test('an errored run of a non-runner stays as the engine gave it', async ($, on) => {
+  quiet(on)
+  const stdout = lines(20_000)
+  const writes = engine(on, stdout, { error: true })
+  expect((await $.tool.call({ tool: 'Bash', command: 'make build' })).text).toBe(stdout)
+  expect(writes).toEqual([])
+})
+
+test('test mode: output the engine saved (over 30,000 chars) is read back and cut with the engine path', async ($, on) => {
+  quiet(on)
+  const ledger = state(on)
+  const stdout = lines(20_000) + '\nFAIL src/a.test.ts\n' + lines(20_000, 2000) + lines(2000, 90_000)
+  const saved = '/p/tool-results/x.txt'
+  const writes = engine(on, stdout, { saved, rec: { persistedOutputPath: saved, persistedOutputSize: stdout.length } })
+  const got = await run($, 'cd app && npm test')
+  expect(writes).toEqual([])
+  expect(got.stdout).toMatch(new RegExp(`^\\[company: \\d+ lines cut\\. Full output: ${saved}\\]\\nFAIL src/a\\.test\\.ts\\n`))
+  expect(got.stdout.endsWith(stdout.split('\n').slice(-100).join('\n'))).toBe(true)
+  await $.session.end({ ...END })
+  expect(ledger().bashcap!.acted).toBe(1)
+})
+
+test('test mode: a saved output over 2 MB stays as the engine gave it; a non-runner is never read', async ($, on) => {
+  quiet(on)
+  const stdout = lines(40_000)
+  const saved = '/p/tool-results/x.txt'
+  engine(on, stdout, { saved, size: 3_000_000, rec: { persistedOutputPath: saved } })
+  expect((await run($, 'pytest')).stdout).toBe(stdout.slice(0, 2000))
+  expect((await run($, 'make test')).stdout).toBe(stdout.slice(0, 2000))
+})
+
+test('test mode: a saved output that cannot be read stays as the engine gave it', async ($, on) => {
+  quiet(on)
+  const stdout = lines(40_000)
+  const saved = '/p/tool-results/x.txt'
+  engine(on, stdout, { saved, readFails: true, rec: { persistedOutputPath: saved } })
+  expect((await run($, 'pytest')).stdout).toBe(stdout.slice(0, 2000))
+})
+
+test('test mode: a chain with a trailing echo is cut', async ($, on) => {
+  quiet(on)
+  engine(on, lines(9000) + '\nFAIL x\n' + lines(1000, 70_000))
+  expect((await run($, 'npm test; echo $?')).stdout).toContain('\nFAIL x\n')
+})
+
+test('test mode with economy: 7,000 chars is over the lower threshold', async ($, on) => {
+  quiet(on)
+  mock.env(on, { COMPANY_OFF: 'bashcap' })
+  const ctx: Ctx = { id: 'bashcap', caps: {}, shared: createShared(MODULE_META.map((m) => m.id)) }
+  ctx.shared.economy = true
+  registerBashcap(on, ctx)
+  engine(on, lines(7000))
+  await $.session.start({ ...START })
+  expect((await run($, 'pytest')).stdout).toContain(' lines cut. Full output: ')
+})
+
+test('test mode: when the test cut cannot shrink the text, the normal cut runs', async ($, on) => {
+  quiet(on)
+  engine(on, 'a'.repeat(13_000))
+  expect((await run($, 'pytest')).stdout).toContain('[company: 3 KB cut.')
+})
+
+test('test mode: a failed write says not saved', async ($, on) => {
+  quiet(on)
+  engine(on, lines(3000) + lines(6000, 400), { writeFails: true })
+  expect((await run($, 'go test ./...')).stdout).toContain('Full output: not saved]\n')
 })

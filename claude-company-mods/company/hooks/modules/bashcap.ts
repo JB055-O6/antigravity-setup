@@ -2,7 +2,7 @@
 // the error lines, and saves the whole output under the session scratchpad until the session ends.
 import type { EngineInterface, MatchedHook, On } from 'claude-code'
 import { capLimits, cutOutput, cutTestOutput, deleteArgv, dropNotice, isTestRun, kb, outDir, TEST_OVER } from '../bashcut'
-import { acted, beneath, estimateTokens, fail, isOn, noteOf, ok, saved, type Ctx } from '../core'
+import { acted, added, beneath, estimateTokens, fail, isOn, noteOf, ok, saved, type Ctx } from '../core'
 import { showStatus } from '../host'
 import { ready, save } from '../persist'
 
@@ -10,6 +10,8 @@ type Bash = MatchedHook<'tool.call', { readonly tool: 'Bash' }>
 
 // The delete's bound at session end: the whole chain has 1.5 s, and the final flush takes up to 1 s.
 const DROP_MS = 400
+// The most of an engine-saved output that a test run reads back, in bytes.
+const SAVED_MAX = 2_097_152
 
 export function registerBashcap(on: On, ctx: Ctx): void {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
@@ -28,32 +30,55 @@ export function registerBashcap(on: On, ctx: Ctx): void {
   })
 }
 
-// After `next`: an output over the threshold is cut, then saved whole. Left alone: an errored
-// result (the engine refuses a string where Bash's record goes, and cuts error text near 10 KB
-// itself), an image, and output over 30,000 chars, which the engine saved and shows as a preview.
+// After `next`: an output over the threshold is cut, then saved whole. Left alone: an image, and
+// (for any command but a test runner) an errored result, which the engine cuts near 10 KB itself, and
+// output over 30,000 chars, which the engine saved and shows as a preview. A test runner is cut in
+// all three cases, so a failing run keeps its failures: an error keeps isError, and a saved output
+// is read back (up to SAVED_MAX) and cut with the engine's path.
 async function bashcapCall($: EngineInterface, e: Parameters<Bash>[1], next: Parameters<Bash>[2], ctx: Ctx) {
   const r = await next(e)
-  if (r.deny !== undefined || r.isError) return r
-  const rec = r.result
-  if (typeof rec?.stdout !== 'string' || rec.isImage || rec.persistedOutputPath !== undefined) return r
-  // The engine joins stderr into stdout (V11 probe), so stdout is the whole output.
-  const lim = capLimits(ctx.shared.economy)
-  // A test runner's output has its own threshold (8 KB) and cut: the failures and the tail.
+  if (r.deny !== undefined) return r
   const test = typeof e.command === 'string' && isTestRun(e.command)
-  if (rec.stdout.length <= (test ? TEST_OVER : lim.over)) return r
-  const path = await outPath($, e.tool_use_id)
+  const lim = capLimits(ctx.shared.economy)
+  const rec = r.isError ? undefined : r.result
+  let text: string | undefined
+  let engineSaved: string | undefined
+  let seen: number
+  if (r.isError) {
+    // The text the model reads; `result` is the stored error text or nothing.
+    text = typeof r.text === 'string' ? r.text : typeof r.result === 'string' ? r.result : undefined
+    if (!test) return r
+    seen = text?.length ?? 0
+  } else {
+    if (typeof rec?.stdout !== 'string' || rec.isImage) return r
+    seen = rec.stdout.length
+    if (rec.persistedOutputPath === undefined) text = rec.stdout
+    else if (!test) return r
+    else {
+      engineSaved = rec.persistedOutputPath
+      text = await readSaved($, engineSaved)
+    }
+  }
+  // A test runner's output has its own threshold (8 KB) and cut: the failures and the tail.
+  // The engine joins stderr into stdout (V11 probe), so stdout is the whole output.
+  if (text === undefined || text.length <= (test ? Math.min(TEST_OVER, lim.over) : lim.over)) return r
+  const whole = text
+  const path = engineSaved ?? (await outPath($, e.tool_use_id))
   const cutIt = (p: string | undefined) => {
-    const t = test ? cutTestOutput(rec.stdout, p) : undefined
-    return t?.cut ? t : cutOutput(rec.stdout, p === undefined ? lim : { ...lim, path: p })
+    const t = test ? cutTestOutput(whole, p, lim.over) : undefined
+    return t?.cut ? t : cutOutput(whole, p === undefined ? lim : { ...lim, path: p })
   }
   let c = cutIt(path)
   if (!c.cut) return r
   // Saved only once the cut is sure, so no file is left unused. A failed write is an expected case:
   // the marker then says "not saved", which is shorter than a path, so the cut still holds.
-  if (path !== undefined && !(await $.fs.write(path, rec.stdout).then(() => true, () => false))) c = cutIt(undefined)
+  if (engineSaved === undefined && path !== undefined && !(await $.fs.write(path, whole).then(() => true, () => false))) c = cutIt(undefined)
   try {
     acted(ctx)
-    saved(ctx, estimateTokens(c.originalChars - c.keptChars))
+    // What the model read before: the output, or the engine's short preview of a saved one.
+    const diff = (engineSaved === undefined ? c.originalChars : seen) - c.keptChars
+    if (diff >= 0) saved(ctx, estimateTokens(diff))
+    else added(ctx, -diff)
     noteOf(ctx, `Bash output cut: Claude sees ${kb(c.keptChars)} KB of ${kb(c.originalChars)} KB`)
     showStatus($, ctx.shared)
     void save($, ctx.shared)
@@ -61,7 +86,18 @@ async function bashcapCall($: EngineInterface, e: Parameters<Bash>[1], next: Par
     // Counting is best-effort.
   }
   // A new answer without core's `ref`: core maps this record for the model as the tool's result.
+  if (r.isError) return { isError: true as const, result: c.text, text: c.text, context: r.context }
   return { result: { ...rec, stdout: c.text }, context: r.context }
+}
+
+// A saved output's text, or undefined when it is over SAVED_MAX or unreadable (the engine's answer stays).
+async function readSaved($: EngineInterface, path: string): Promise<string | undefined> {
+  try {
+    if ((await $.fs.stat(path)).size > SAVED_MAX) return undefined
+    return await $.fs.read(path)
+  } catch {
+    return undefined
+  }
 }
 
 // `<scratchpad>/company-out/<tool_use_id>.txt`, or undefined when there is no scratchpad.

@@ -124,8 +124,11 @@ test('test runners are detected in every listed form', () => {
     'npm test', 'npm run test', 'npm test -- --watch=false', 'pnpm test', 'yarn test', 'pytest -x tests/', 'python -m pytest', 'python3 -m pytest -q',
     'go test ./...', 'cargo test --all', 'phpunit', 'vendor/bin/phpunit', './vendor/bin/phpunit --filter X', 'php artisan test', 'artisan test',
     'env CI=1 npm test', 'CI=1 FOO=2 pytest', 'npx pnpm test', 'uv run pytest', 'php vendor/bin/phpunit', 'env A=1 uv run python -m pytest',
+    'docker compose exec app php artisan test', 'docker compose exec -T app ./vendor/bin/phpunit', 'docker-compose run --rm app pytest', './vendor/bin/sail artisan test', 'sail test',
+    'pest', './vendor/bin/pest --parallel', 'npm run test:unit', 'npx jest', 'npx vitest', 'npx vitest run', 'time npm test', 'timeout 600 pytest', 'php -d memory_limit=-1 artisan test',
+    'python3.12 -m pytest', '(cd x && npm test)', 'npm test; echo $?', 'pytest || true', 'pytest; exit 1', 'npm install && npm test',
   ]) expect([c, isTestRun(c)]).toEqual([c, true])
-  for (const c of ['npm install', 'go build ./...', 'cat test.log', 'npm run build', 'echo pytest', 'cargo build', 'make test', 'ls tests']) expect([c, isTestRun(c)]).toEqual([c, false])
+  for (const c of ['docker compose up -d', 'sail up', 'docker ps', "bash -c 'npm test'", 'composer test', 'npm test && npm run build', 'npm install', 'go build ./...', 'cat test.log', 'npm run build', 'echo pytest', 'cargo build', 'make test', 'ls tests']) expect([c, isTestRun(c)]).toEqual([c, false])
 })
 
 test('chained command: the last segment counts only when it is the one test runner', () => {
@@ -133,7 +136,8 @@ test('chained command: the last segment counts only when it is the one test runn
   expect(isTestRun('cd x; pytest -q')).toBe(true)
   expect(isTestRun('cd x && npm test | tee out.log')).toBe(true)
   expect(isTestRun('npm test && pytest')).toBe(false)
-  expect(isTestRun('npm test && echo done')).toBe(false)
+  expect(isTestRun('npm test && echo done')).toBe(true)
+  expect(isTestRun('npm test && git push')).toBe(false)
   expect(isTestRun('npm test || npm test')).toBe(false)
 })
 
@@ -156,13 +160,13 @@ test('test output keeps failure lines before the tail, the last 100 lines, and a
   expect(c).toMatchObject({ originalChars: text.length, keptChars: c.text.length })
 })
 
-test('at most 200 matching lines are kept, in order', () => {
+test('at most the LAST 200 matching lines are kept, in order', () => {
   const text = Array.from({ length: 400 }, (_, i) => `error ${i}`).join('\n') + '\n' + lines(9000)
   const c = cutTestOutput(text, PATH)
   const kept = c.text.split('\n').filter((l) => l.startsWith('error '))
   expect(kept).toHaveLength(200)
-  expect(kept[0]).toBe('error 0')
-  expect(kept[199]).toBe('error 199')
+  expect(kept[0]).toBe('error 200')
+  expect(kept[199]).toBe('error 399')
   // Without a path the note says so.
   expect(cutTestOutput(text, undefined).text).toContain('Full output: not saved]')
 })
@@ -171,4 +175,38 @@ test('a surrogate pair stays whole in a windowed failure line', () => {
   const pair = '\u{1F600}'
   const text = pair.repeat(400) + ' fatal: disk ' + pair.repeat(400) + '\n' + lines(9000)
   expect(LONE.test(cutTestOutput(text, PATH).text)).toBe(false)
+})
+
+test('noise lines that match do not push out the FAILED headers near the end', () => {
+  const noise = Array.from({ length: 300 }, (_, i) => `  ok it returns validation error ${i}`).join('\n') + '\n'
+  const fails = Array.from({ length: 10 }, (_, i) => `  FAILED  T${i} > it works\n  Failed asserting that 500 is identical to 200.\n  at tests/T${i}.php:${i}`).join('\n') + '\n'
+  const sum = Array.from({ length: 100 }, (_, i) => `  summary ${i}`).join('\n')
+  const c = cutTestOutput(noise + fails + sum, PATH)
+  expect(c.cut).toBe(true)
+  expect(c.text.match(/FAILED {2}T\d/g)).toHaveLength(10)
+})
+
+test('the cut stays within the cap: a heavy tail loses its oldest lines, failure lines come newest first', () => {
+  const tail = Array.from({ length: 100 }, (_, i) => `x${i} `.padEnd(250, 'y')).join('\n')
+  const text = Array.from({ length: 50 }, (_, i) => `ok ${i}`).join('\n') + '\n' + tail
+  expect(text.length).toBeGreaterThan(25_000)
+  const c = cutTestOutput(text, PATH)
+  expect(c.cut).toBe(true)
+  expect(c.keptChars).toBeLessThanOrEqual(BASH_CAP.over)
+  expect(c.text.endsWith(tail.split('\n').slice(-1)[0]!)).toBe(true)
+  // Many failure lines: the newest fit, the oldest go.
+  const many = Array.from({ length: 200 }, (_, i) => `error ${String(i).padStart(3, '0')} ${'z'.repeat(100)}`).join('\n') + '\n' + lines(9000)
+  const d = cutTestOutput(many, PATH)
+  expect(d.keptChars).toBeLessThanOrEqual(BASH_CAP.over)
+  expect(d.text).toContain('error 199')
+  expect(d.text).not.toContain('error 000')
+  // A smaller cap (economy) holds too.
+  expect(cutTestOutput(many, PATH, 6000).keptChars).toBeLessThanOrEqual(6000)
+})
+
+test('a final newline is not a line: the tail holds 100 real lines', () => {
+  const text = Array.from({ length: 1000 }, (_, i) => `line ${i} ok`).join('\n') + '\n'
+  const c = cutTestOutput(text, PATH)
+  expect(c.text.split('\n').filter((l) => l.startsWith('line '))).toHaveLength(100)
+  expect(c.text.endsWith('line 999 ok\n')).toBe(true)
 })

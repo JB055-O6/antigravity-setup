@@ -101,17 +101,18 @@ test('nudge: a main compaction re-arms, a subagent or precompute one does not; e
 const BREAK = 'Long break: write a short hand-off, then /clear. The next request re-writes the whole cache.'
 const MIN = 60_000
 
-function idle(on: On, tokens: number | undefined) {
+function idle(on: On, tokens: number | undefined, drop = false) {
   const { fill, toasts } = engine(on)
   const clock = mock.clock(on, { now: 1_000_000 })
-  on('prompt.submit', {}, (_, e) => ({ text: e.text }))
+  on('prompt.submit', {}, (_, e) => (drop ? { drop: 'no' } : { text: e.text })) as never
   const set = (t: number | undefined) => {
     ;(fill as { tokens?: number }).tokens = t
   }
   set(tokens)
-  return { clock, toasts, set }
+  return { clock, toasts, set, fill }
 }
-const submit = ($: any) => $.prompt.submit({ text: 'hi' })
+const PERSON = { wait: false, origin: { kind: 'composer' } } as const
+const submit = ($: any) => $.prompt.submit({ text: 'hi', ...PERSON })
 
 test('idle nudge: 59 minutes gives no toast', async ($, on) => {
   const { clock, toasts } = idle(on, 120_000)
@@ -148,4 +149,36 @@ test('idle nudge: two prompts after one gap give one toast; the first prompt nev
   await submit($)
   await submit($)
   expect(toasts).toEqual([BREAK])
+})
+
+test('idle nudge: a long main turn is no gap; a prompt 2 minutes after it gives no toast', async ($, on) => {
+  const { clock, toasts, fill } = idle(on, 150_000)
+  await submit($)
+  await clock.advance(90 * MIN)
+  await turn($, fill, 10)
+  await clock.advance(2 * MIN)
+  await submit($)
+  expect(toasts).toEqual([])
+  // A subagent turn does not move the clock.
+  await clock.advance(90 * MIN)
+  await turn($, fill, 10, 'a1')
+  await submit($)
+  expect(toasts).toEqual([BREAK])
+})
+
+test('idle nudge: meta and non-person prompts give no toast', async ($, on) => {
+  const { clock, toasts } = idle(on, 150_000)
+  await submit($)
+  await clock.advance(90 * MIN)
+  await $.prompt.submit({ text: 'x', ...PERSON, isMeta: true })
+  await $.prompt.submit({ text: 'x', wait: false, origin: { kind: 'task-notification' } })
+  expect(toasts).toEqual([])
+})
+
+test('idle nudge: a dropped prompt gives no toast', async ($, on) => {
+  const { clock, toasts } = idle(on, 150_000, true)
+  await submit($)
+  await clock.advance(90 * MIN)
+  expect(await submit($)).toMatchObject({ drop: 'no' })
+  expect(toasts).toEqual([])
 })

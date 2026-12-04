@@ -16,6 +16,7 @@ const ENOENT = (what: string) => ({ deny: `spawn ${what} ENOENT` }) as never
 
 type World = {
   env?: Record<string, string>
+  envRead?: (name: string) => Promise<string | undefined> | undefined
   machine?: { sysname: string; machine: string }
   // The box: a label, free text, 'dismiss' (the ask rejects) or 'hang' (never answered).
   ask?: string
@@ -43,7 +44,10 @@ type World = {
 
 // The engine beneath the plugin: env, machine, store, files, processes, permission checks, the box.
 function world(on: On, o: World = {}) {
-  mock.env(on, o.env ?? { HOME: '/home/me' })
+  const vars: Record<string, string> = o.env ?? { HOME: '/home/me' }
+  // `envRead` answers first (a rejected or hung read); the rest comes from `env`.
+  if (o.envRead) on('env.get', (_, e) => (o.envRead!(e.name) ?? { value: vars[e.name] }) as never)
+  else mock.env(on, vars)
   // The order of the start beneath and the setup flag read.
   const order: string[] = []
   on('session.start', (_, e) => (order.push('start'), { cwd: e.cwd }))
@@ -663,6 +667,7 @@ test('undo compares with the value setup wrote; a name not in the file is not co
 // Related names (settings top-level key, settings env, process env) that stop a lever.
 const RELATED: [string, string, Record<string, string> | undefined, string][] = [
   ['fastMode in settings', '{"fastMode":false}', undefined, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
+  ['fastModePerSessionOptIn in settings', '{"fastModePerSessionOptIn":true}', undefined, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
   ['fast-mode env in settings', '{"env":{"CLAUDE_CODE_DISABLE_FAST_MODE":"0"}}', undefined, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
   ['fast-mode env in process', '{}', { CLAUDE_CODE_DISABLE_FAST_MODE: '0' }, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
   ['ANTHROPIC_MODEL in settings', '{"env":{"ANTHROPIC_MODEL":"opus"}}', undefined, 'model'],
@@ -713,5 +718,21 @@ test('levers: setup run twice writes once, and the record keeps the values; noth
 })
 
 test('the box names the new levers in short sentences', () => {
-  for (const word of ['sonnet', 'fast mode', 'goal check-ins', 'idle compaction', 'skips each one you already set']) expect(QUESTION).toContain(word)
+  for (const word of ['sonnet', 'fast mode', 'goal check-ins', 'idle compaction', 'It skips each of these four that you already set.']) expect(QUESTION).toContain(word)
+})
+
+test('a process env read that rejects or never answers does not stop setup: done, levers set, within the bound', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000 })
+  const w = world(on, {
+    rtk: true,
+    graphify: 'present',
+    files: { [SETTINGS]: '{}' },
+    envRead: (name) => (name === 'ANTHROPIC_MODEL' ? (Promise.reject(new Error('env unreadable')) as never) : name === 'CLAUDE_CODE_GOAL_CHECKIN_MINUTES' ? (new Promise(() => {}) as never) : undefined),
+  })
+  await $.session.start({ ...START })
+  await clock.advance(1500)
+  await settle()
+  expect(w.held.setup).toEqual({ state: 'done' })
+  // Both unreadable names count as unset: their levers are set.
+  expect(Object.keys((w.held.setupAdded as { keys: object }).keys)).toEqual(['model', 'idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'])
 })

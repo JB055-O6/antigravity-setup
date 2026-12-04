@@ -24,18 +24,18 @@ type Place = { win: boolean; key?: string; sep: string; bin: string; settings: s
 type End = { reason?: string; text: string }
 
 export const QUESTION =
-  'Company can set up this machine. It installs RTK and graphify, and loads Company first. It sets ponytail to ultra. It sets the model to sonnet. It turns off fast mode, goal check-ins and idle compaction. It skips each one you already set. It changes your settings.json and keeps a copy. Set it up now?'
+  'Company can set up this machine. It installs RTK and graphify, and loads Company first. It sets ponytail to ultra. It sets the model to sonnet. It turns off fast mode, goal check-ins and idle compaction. It skips each of these four that you already set. It changes your settings.json and keeps a copy. Set it up now?'
 export const COMPANY = 'company@synced'
 // ponytail (5.3.3) reads this env first: its own band and texts then say ultra, as the leader does.
 export const PONYTAIL = 'PONYTAIL_DEFAULT_MODE'
 // Cost levers. Each is set only when none of its related names is set, in the settings (top-level key
-// or env) or in the process env. Docs: settings-reference (`model`, `idleCompaction`, `fastMode`),
+// or env) or in the process env. Docs: settings-reference (`model`, `idleCompaction`, `fastMode`, `fastModePerSessionOptIn`),
 // env-vars (DISABLE_FAST_MODE, GOAL_CHECKIN_MINUTES, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_MODEL, IDLE_COMPACT_MIN_TOKENS).
 export const ENV_KEYS: Record<string, string> = { CLAUDE_CODE_DISABLE_FAST_MODE: '1', CLAUDE_CODE_GOAL_CHECKIN_MINUTES: '0' }
 const LEVERS: { set: string; value: unknown; top: string[]; env: string[] }[] = [
   { set: 'model', value: 'sonnet', top: ['model'], env: ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL'] },
   { set: 'idleCompaction', value: false, top: ['idleCompaction'], env: ['CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS'] },
-  { set: 'env.CLAUDE_CODE_DISABLE_FAST_MODE', value: ENV_KEYS.CLAUDE_CODE_DISABLE_FAST_MODE, top: ['fastMode'], env: ['CLAUDE_CODE_DISABLE_FAST_MODE'] },
+  { set: 'env.CLAUDE_CODE_DISABLE_FAST_MODE', value: ENV_KEYS.CLAUDE_CODE_DISABLE_FAST_MODE, top: ['fastMode', 'fastModePerSessionOptIn'], env: ['CLAUDE_CODE_DISABLE_FAST_MODE'] },
   { set: 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES', value: ENV_KEYS.CLAUDE_CODE_GOAL_CHECKIN_MINUTES, top: [], env: ['CLAUDE_CODE_GOAL_CHECKIN_MINUTES'] },
 ]
 const BASE = `https://github.com/rtk-ai/rtk/releases/download/${RTK.version}`

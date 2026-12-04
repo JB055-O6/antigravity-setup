@@ -102,18 +102,18 @@ export async function boot($: EngineInterface, st: Shared): Promise<void> {
   } catch {
     // Unknown: settings alone decide.
   }
-  // Both reads failed: unknown, so show nothing rather than a false "0/4".
+  // Both reads failed: no note rather than a false "0/4".
   if (enabled !== undefined || loaded.length) {
-    st.dirs = directiveState(enabled, loaded)
     st.directives = directivesNote(enabled, loaded)
   }
+  st.dirs = directiveState(st)
   try {
     const v = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)) as { version?: string }
     if (typeof v.version === 'string') st.version = v.version
   } catch {
     // The version is only shown.
   }
-  note(st, 'start', `company ${st.version} on: charter, router, governor, meter, diet, crew ${st.crew}/${CREW.length}, ${st.directives}`)
+  note(st, 'start', `company ${st.version} on: leader, router, governor, meter, diet, crew ${st.crew}/${CREW.length}, ${st.directives}`)
   showStatus($, st)
 }
 

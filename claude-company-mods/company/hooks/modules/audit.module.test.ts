@@ -3,7 +3,6 @@ import { expect, mock, test } from 'claude-code/testing'
 import { createShared, type Shared } from '../core'
 import { MODULE_META } from '.'
 import { registerAudit } from './audit'
-import { registerCharter } from './charter'
 
 const SECTIONS = [
   { id: 'intro', text: 'a'.repeat(300), scope: 'shared' },
@@ -17,15 +16,23 @@ const COMPOSE = { model: 'opus', promptModel: 'opus', surfaces: ['terminal'], to
 const ENGINE = { plugin: 'engine', tier: 'core' } as const
 const START = { cwd: '/', surface: 'terminal', isInteractive: true } as const
 
-// The plugin's own audit and charter are off; copies run beneath them on one Shared the test reads.
+// The plugin's own audit and leader are off; copies run beneath them on one Shared the test reads.
 // Hooks after them stand for the engine: it answers `engine.sections` and echoes each description.
-function copies(on: On, withCharter: boolean) {
+function copies(on: On, withLeader: boolean) {
   mock.store(on)
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  mock.env(on, { COMPANY_OFF: 'audit,charter' })
+  mock.env(on, { COMPANY_OFF: 'audit,leader' })
   const shared: Shared = createShared(MODULE_META.map((m) => m.id))
-  if (withCharter) registerCharter(on, { id: 'charter', caps: { section: 4800 }, shared })
+  // Stands for a module above audit that adds one section and says so (the leader does this): audit sits
+  // beneath it, so it never sees the section in the list and counts it from ownSections.
+  if (withLeader) {
+    on('prompt.compose', {}, async (_, e, next) => {
+      shared.ownSections['company:leader'] = 9000
+      const r = await next(e)
+      return { sections: [...r.sections, { id: 'company:leader', text: 'L'.repeat(9000), scope: 'session' as const }] }
+    })
+  }
   registerAudit(on, { id: 'audit', caps: {}, shared })
   const engine: { sections: readonly PromptComposeSection[] } = { sections: SECTIONS }
   on('prompt.compose', {}, () => ({ sections: engine.sections.map((s) => ({ ...s })) }))
@@ -55,15 +62,15 @@ test('audit: sections and tool descriptions pass through byte-identical, in orde
   expect(shared.health.audit).toMatchObject({ on: true, fails: 0 })
 })
 
-test('audit: with the charter on, top5 holds the charter section at its real length', async ($, on) => {
+test('audit: with the leader on, top5 holds the leader section at its real length', async ($, on) => {
   const { shared } = copies(on, true)
   await $.session.start({ ...START })
   const out = await $.prompt.compose(COMPOSE)
   expect(out.sections.slice(0, SECTIONS.length)).toEqual(SECTIONS)
-  const charter = out.sections[SECTIONS.length]!
-  expect(charter.id).toBe('company:charter')
-  expect(charter.text.length).toBeGreaterThan(2000)
-  expect(shared.top5).toContainEqual({ id: 'prompt:company:charter', chars: charter.text.length })
+  const leader = out.sections[SECTIONS.length]!
+  expect(leader.id).toBe('company:leader')
+  expect(leader.text.length).toBe(9000)
+  expect(shared.top5).toContainEqual({ id: 'prompt:company:leader', chars: leader.text.length })
 })
 
 test('audit: a main render replaces the prompt part; /context and teammate renders change nothing; tools stay', async ($, on) => {
@@ -81,10 +88,10 @@ test('audit: a main render replaces the prompt part; /context and teammate rende
   expect(shared.top5.map((t) => t.id)).toEqual(['tool:Bash', 'prompt:system', 'prompt:memory', 'prompt:intro', 'prompt:doing_tasks'])
 })
 
-test('audit: the plugin passes the engine sections through ahead of the charter', async ($, on) => {
+test('audit: the plugin passes the engine sections through ahead of the leader', async ($, on) => {
   mock.store(on)
   on('prompt.compose', () => ({ sections: SECTIONS.map((s) => ({ ...s })) }))
   const out = await $.prompt.compose(COMPOSE)
   expect(out.sections.slice(0, SECTIONS.length)).toEqual(SECTIONS)
-  expect(out.sections.slice(SECTIONS.length).map((s) => s.id)).toEqual(['company:charter'])
+  expect(out.sections.slice(SECTIONS.length).map((s) => s.id)).toEqual(['company:leader'])
 })

@@ -5,7 +5,7 @@ export type Panel = {
   crew: number
   crewTotal: number
   roster: { name: string; model: string; effort: string; does: string }[]
-  directives: { name: string; on: boolean }[]
+  directives: { name: string; on: boolean; why?: string }[]
   fiveHour?: number
   week?: number
   economy: boolean
@@ -22,6 +22,9 @@ export type Panel = {
 export type StoredEntry = { added: number; saved: number; acted: number }
 export type StoredHealth = { on: boolean; fails: number; streak: number; lastErr?: string; off?: string }
 
+// The leader's texts for this session, as $.state holds them (modules/leader.ts).
+export type StoredLeader = { built: boolean; main: string; sub: string; source: Record<'caveman' | 'headroom' | 'ponytail' | 'i-have-adhd', 'installed' | 'bundled'> }
+
 declare module 'claude-code' {
   interface PluginState {
     company: {
@@ -29,6 +32,7 @@ declare module 'claude-code' {
       // This session's; hooks/persist.ts writes both.
       ledger: Shaped<Partial<Record<string, StoredEntry>>>
       health: Shaped<Partial<Record<string, StoredHealth>>>
+      leader: Shaped<StoredLeader>
     }
   }
 }

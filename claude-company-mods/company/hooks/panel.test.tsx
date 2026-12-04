@@ -106,7 +106,7 @@ test('no pane on screen: each action posts one company notice to the chat', asyn
   await $.tool.call({ tool: 'Agent', tool_use_id: 'tu1', description: 'x', prompt: 'x' } as never)
   expect(notices.some((n) => n.startsWith('company · COMPANY · company 0.10.2 on'))).toBe(true)
   expect(notices).toContain('company · ROUTER · Explore → haiku medium (Explore is read-only search)')
-  expect(notices).toContain('company · DIET · subagent told to report in 25 lines or less')
+  expect(notices).toContain('company · LEADER · subagent got the leader block')
   expect(notices).toContain('company · CREW · Explore done: Find where the config is loaded')
   expect(new Set(notices).size).toBe(notices.length)
 })

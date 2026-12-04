@@ -1,18 +1,37 @@
 import { expect, test } from 'claude-code/testing'
-import { CHARTER } from './charter'
-import { DIET_BLOCK } from './diet'
-import { directivesNote } from './directives'
+import { CHARTER_CORE } from './charter'
+import { createShared } from './core'
+import { directiveState, directivesNote } from './directives'
+import { subagentBlock } from './leader'
+import { MODULE_META } from './modules'
+import { BUNDLED } from './savers'
 
-test('the charter carries all four core directives and their precedence', () => {
-  for (const name of ['ponytail (code)', 'headroom (big files)', 'i-have-adhd (replies to the client)', 'caveman (wording)']) {
-    expect(CHARTER).toContain(name)
-  }
-  expect(CHARTER).toContain('Precedence: correctness')
-  expect(CHARTER).toContain('everything built from now on')
+test('the charter keeps its precedence and scope lines; the four directives come as full texts after it', () => {
+  expect(CHARTER_CORE).toContain('Precedence: correctness')
+  expect(CHARTER_CORE).toContain('everything built from now on')
+  expect(CHARTER_CORE).not.toContain('1. ponytail (code)')
 })
 
-test('every subagent block carries the core directives', () => {
-  for (const name of ['ponytail', 'headroom', 'caveman', 'i-have-adhd', 'At most 25 lines']) expect(DIET_BLOCK).toContain(name)
+test('every subagent block carries the report rule and three savers, and not i-have-adhd', () => {
+  const block = subagentBlock(BUNDLED, {})
+  for (const name of ['ponytail', 'headroom', 'caveman', 'At most 25 lines']) expect(block).toContain(name)
+  expect(block).not.toContain('i-have-adhd')
+})
+
+test('directiveState: six items, the four savers by the leader, then rtk and graphify', () => {
+  const s = createShared(MODULE_META.map((m) => m.id))
+  s.leader.source = { ponytail: 'bundled', caveman: 'installed', headroom: 'installed', 'i-have-adhd': 'installed' }
+  s.health.rtk = { on: false, fails: 0, streak: 0, off: 'not installed' }
+  expect(directiveState(s)).toEqual([
+    { name: 'ponytail', on: true, why: 'leader (bundled copy)' },
+    { name: 'i-have-adhd', on: true, why: 'leader' },
+    { name: 'headroom', on: true, why: 'leader' },
+    { name: 'caveman', on: true, why: 'leader' },
+    { name: 'rtk', on: false, why: 'not installed' },
+    { name: 'graphify', on: true, why: 'on' },
+  ])
+  s.health.leader.on = false
+  expect(directiveState(s).slice(0, 4).every((d) => !d.on)).toBe(true)
 })
 
 test('boot check: all four on, some missing, unreadable settings', () => {

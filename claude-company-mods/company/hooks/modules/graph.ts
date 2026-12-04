@@ -9,6 +9,7 @@ import { acted, beneath, fail, isOn, missing, noteOf, ok, setOff, truthy, type C
 import { bare, firstBin, graphifyPaths } from '../bins'
 import { excludeWithLine, lockState } from '../graphlock'
 import { showStatus } from '../host'
+import { leaderLine } from '../leader'
 import { ready, save } from '../persist'
 
 type Start = MatchedHook<'session.start', {}>
@@ -43,7 +44,7 @@ const KEPT = /new graph has \d+ nodes but existing|saved semantic node\(s\) are 
 const UNREAD = /Cannot read .*graph\.json|could not be read to verify/
 const NO_CODE = /No code files found/
 
-// The line for the charter and the diet block (spec 7.2), only when graph.json exists.
+// The line for the leader's texts (leader spec 6.1), only when graph.json exists.
 export function graphHint(hasGraph: boolean): string {
   return hasGraph
     ? 'Code graph: run `graphify query "<question>" --budget 1500` or `graphify explain "<name>"` before a broad search. Never read graphify-out files whole.'
@@ -160,6 +161,8 @@ async function setup($: EngineInterface, cwd: string, ctx: Ctx, gr: Gr): Promise
     session,
   }
   ctx.shared.graph.builtAt = await builtAt($, out)
+  // The leader reads the line when it composes: a graph that exists at start is in the prompt for the session.
+  leaderLine(ctx, 'graph', graphHint(ctx.shared.graph.builtAt !== undefined))
   gr.root = root
   gr.bin = bin
   request($, ctx, gr)

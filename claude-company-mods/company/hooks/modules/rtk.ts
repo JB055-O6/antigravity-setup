@@ -7,16 +7,20 @@
 import type { EngineInterface, MatchedHook, On } from 'claude-code'
 import { acted, beneath, fail, isDeviceTool, isOn, missing, noteOf, ok, saved, setOff, truthy, type Ctx } from '../core'
 import { ready, save } from '../persist'
+import { leaderLine } from '../leader'
 import { acceptRewrite, inMode, shouldTry } from '../rtkrules'
 import { bare, firstBin, rtkPaths } from '../bins'
 
 type Start = MatchedHook<'session.start', {}>
 type Bash = MatchedHook<'tool.call', { readonly tool: 'Bash' }>
 type Check = MatchedHook<'tool.check', { readonly tool: 'Bash' }>
-export type RtkMode = 'light' | 'full'
+export type RtkMode = 'off' | 'light' | 'full'
 
-// The mode when COMPANY_RTK_MODE does not name one; the benchmark sets it (Task 18).
-export const DEFAULT_MODE: RtkMode = 'light'
+// The mode when COMPANY_RTK_MODE does not name one: off (client 2026-12-04; research found rtk between -5% and +17% cost).
+// The module still probes, so the pane shows whether rtk is installed; COMPANY_RTK_MODE=light or full turns it on.
+export const DEFAULT_MODE: RtkMode = 'off'
+// The leader's line for the main prompt, only while a mode is on.
+const LINE = 'RTK is on: read-only Bash commands run through rtk, which prints less. Do not type rtk yourself.'
 const RUN_MS = 2000
 const VERSION = (stdout: string) => /^rtk \d/.test(stdout)
 // A shell's own line when the Bash tool cannot find rtk, as a whole line: bash, sh, dash, ksh (also
@@ -84,7 +88,9 @@ async function rtkStart($: EngineInterface, e: Parameters<Start>[1], next: Param
     return next(e)
   }
   const mode = await $.env.get('COMPANY_RTK_MODE').catch(unset)
-  rt.mode = mode === 'light' || mode === 'full' ? mode : DEFAULT_MODE
+  rt.mode = mode === 'off' || mode === 'light' || mode === 'full' ? mode : DEFAULT_MODE
+  // Before any return below: a line from an earlier start must not stay.
+  leaderLine(ctx, 'rtk', '')
   const windows = await $.session.info().then((i) => i.platform === 'windows', () => false)
   // A binary that does not start is missing; one that times out or fails otherwise is a failure.
   // Not on the PATH: the full path where setup puts it, used for every later call.
@@ -102,6 +108,7 @@ async function rtkStart($: EngineInterface, e: Parameters<Start>[1], next: Param
     return next(e)
   }
   ok(ctx)
+  if (rt.mode !== 'off') leaderLine(ctx, 'rtk', LINE)
   // The start total, so the first turn's delta is this session's alone.
   rt.gain = await gainTotal($, rt.bin)
   if (await $.fs.exists(`${e.cwd}/${FILTERS}`).catch(() => false)) noteOf(ctx, `This repo has RTK filters in ${FILTERS}. Company does not trust them.`)
@@ -152,7 +159,7 @@ async function rewrite($: EngineInterface, e: Parameters<Bash>[1], ctx: Ctx, rt:
   // Only a read-only command goes to rtk at all: a write never meets it. A call with no id cannot
   // get the per-call check, so it runs as typed. The check below asks for the main loop, never a subagent's.
   // shortcut: no rtk in subagents until $.tool.check takes an agent id
-  if (rt.bin === undefined || typeof cmd !== 'string' || e.tool_use_id === undefined || e.agentId !== undefined || device || !shouldTry(cmd) || !inMode(cmd, 'full')) return null
+  if (rt.mode === 'off' || rt.bin === undefined || typeof cmd !== 'string' || e.tool_use_id === undefined || e.agentId !== undefined || device || !shouldTry(cmd) || !inMode(cmd, 'full')) return null
   // The tool's arguments as the permission check reads them.
   const { tool: _tool, tool_use_id: _id, agentId: _agent, requestMeta: _meta, ...args } = e
   // Permission first: a command that is denied or asks for a prompt stays as typed, and rtk is not run.

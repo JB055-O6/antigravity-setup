@@ -5,9 +5,9 @@ import { createShared, envOff, noteOf, resetHealth, setOff, type Ctx, type Modul
 import { MODULE_META } from './modules'
 import { registerAudit } from './modules/audit'
 import { registerBashcap } from './modules/bashcap'
-import { registerCharter } from './modules/charter'
 import { registerDiet } from './modules/diet'
 import { registerGraph } from './modules/graph'
+import { registerLeader, registerLeaderSpawn } from './modules/leader'
 import { registerGovernor } from './modules/governor'
 import { registerMeter } from './modules/meter'
 import { registerNudge } from './modules/nudge'
@@ -111,10 +111,12 @@ export const register: Register = (on, options) => {
   // `register<Name>(on, use('<id>'))` call here.
   MODULE_CALLS.length = 0
   const use = (id: ModuleId): Ctx => (MODULE_CALLS.push(id), ctx[id])
-  registerCharter(on, use('charter'))
+  registerLeader(on, use('leader'))
   registerMeter(on, use('meter'))
   registerRouter(on, use('router'))
   registerGovernor(on, use('governor'))
+  // The leader's block goes in beneath the router, where diet's block used to go; not a module of its own.
+  registerLeaderSpawn(on, ctx.leader)
   registerDiet(on, use('diet'))
   registerBashcap(on, use('bashcap'))
   registerRtk(on, use('rtk'))

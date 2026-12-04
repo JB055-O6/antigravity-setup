@@ -1,11 +1,12 @@
 // Host core: shared state, the module ctx, the breaker, the ledger and caps. Pure: no `$`.
 import type { CrewRun, PanelLine } from '../types'
 import type { Windows } from './governor'
+import type { SaverId } from './savers'
 
-const IDS = ['charter', 'meter', 'router', 'governor', 'diet', 'bashcap', 'rtk', 'graph', 'audit', 'nudge', 'setup', 'dashboard'] as const
+const IDS = ['leader', 'meter', 'router', 'governor', 'diet', 'bashcap', 'rtk', 'graph', 'audit', 'nudge', 'setup', 'dashboard'] as const
 export type ModuleId = (typeof IDS)[number]
 // Chars (code points) a module may put into context, per shape.
-export type Caps = { section?: number; subagentPrompt?: number; toolContext?: number }
+export type Caps = { section?: number; subagentBlock?: number; lines?: number; toolContext?: number }
 export const OFF_REASONS = ['errors', 'not installed', 'device attached', 'cloud', 'env', 'not a repo', 'refused'] as const
 export type OffReason = (typeof OFF_REASONS)[number]
 export type Health = { on: boolean; fails: number; streak: number; lastErr?: string; off?: OffReason }
@@ -49,6 +50,11 @@ export type Shared = {
   touched: boolean
   // The one-time machine setup (setup module): its state from $.store, and a run going on.
   setup: { state: SetupState; reason?: string; running: boolean }
+  // Module lines for the leader's texts (graph hint, rtk line ...), by module id; leaderLine fills it.
+  lines: Record<string, string>
+  // The leader's texts (built once a session; the same bytes after a reload, from $.state), where each saver
+  // text came from, and the ids of the subagents that got the block.
+  leader: { built: boolean; main?: string; sub?: string; source?: Record<SaverId, 'installed' | 'bundled'>; agents: Set<string> }
 }
 
 export type SetupState = 'not asked' | 'declined' | 'done' | 'failed'
@@ -67,7 +73,7 @@ export function createShared(ids: readonly ModuleId[]): Shared {
   }
   return {
     health, ledger, efforts: new Map(), runs: [], runByTool: new Map(), economy: false, windows: {}, log: [], seq: 0,
-    version: '', offMachine: false, deviceAttached: false, dirty: false, routedTotal: 0, dirs: [], crew: 0, shown: 0, paneShown: false, top5: [], ownSections: {}, graph: { running: false }, touched: false, setup: { state: 'not asked', running: false },
+    version: '', offMachine: false, deviceAttached: false, dirty: false, routedTotal: 0, dirs: [], crew: 0, shown: 0, paneShown: false, top5: [], ownSections: {}, graph: { running: false }, touched: false, setup: { state: 'not asked', running: false }, lines: {}, leader: { built: false, agents: new Set() },
   }
 }
 

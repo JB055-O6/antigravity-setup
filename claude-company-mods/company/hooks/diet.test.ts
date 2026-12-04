@@ -1,6 +1,10 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import { DIET_BLOCK } from './diet'
+import { GOAL_LINE, subagentBlock } from './leader'
+import { BUNDLED } from './savers'
+
+// The block every subagent gets from the leader (no module lines in these tests).
+const DIET_BLOCK = subagentBlock(BUNDLED, {})
 
 const SPAWN = {
   tool_use_id: 'tu1',
@@ -32,7 +36,7 @@ function quiet(on: On) {
   return statuses
 }
 
-test('the block is appended once to a general-purpose spawn, with routing in the same rewrite', async ($, on) => {
+test('the leader block is appended once to a general-purpose spawn, with routing in the same rewrite', async ($, on) => {
   quiet(on)
   const seen = engine(on)
   await $.agent.spawn({ ...SPAWN })
@@ -57,7 +61,7 @@ test('the block is not appended twice', async ($, on) => {
   await $.agent.spawn({ ...SPAWN })
   await $.agent.spawn({ ...SPAWN, prompt: seen[0]!.prompt })
   expect(seen[1]!.prompt).toBe(seen[0]!.prompt)
-  expect(seen[1]!.prompt.split('[company-diet]')).toHaveLength(2)
+  expect(seen[1]!.prompt.split(GOAL_LINE)).toHaveLength(2)
 })
 
 test('a fork, a teammate and a resume are left alone', async ($, on) => {
@@ -136,8 +140,7 @@ test('Grep content without head_limit gets 200, in a subagent too; the rest is u
 
 test('the status line shows the diet count', async ($, on) => {
   const statuses = quiet(on)
-  engine(on)
-  await $.agent.spawn({ ...SPAWN })
-  await $.agent.spawn({ ...SPAWN, subagentType: 'Explore' })
-  expect(statuses.at(-1)).toMatch(/ · \d+ diet$/)
+  on('tool.call', { tool: 'Grep' }, () => ({ result: 'ok' as never, text: 'ok' }) as never)
+  await $.tool.call({ tool: 'Grep', pattern: 'x', output_mode: 'content' })
+  expect(statuses.at(-1)).toMatch(/ · 1 diet$/)
 })

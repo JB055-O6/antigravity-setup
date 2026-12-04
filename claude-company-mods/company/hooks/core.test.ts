@@ -3,7 +3,7 @@ import { acted, added, beneath, capText, createShared, cutCodePoints, envOff, es
 import { MODULE_META } from './modules'
 
 function ctxOf(caps: Ctx['caps'] = {}): Ctx {
-  return { id: 'charter', caps, shared: createShared(MODULE_META.map((m) => m.id)) }
+  return { id: 'leader', caps, shared: createShared(MODULE_META.map((m) => m.id)) }
 }
 
 test('capText passes text at the cap whole and cuts cap+1 with one note', () => {
@@ -12,7 +12,7 @@ test('capText passes text at the cap whole and cuts cap+1 with one note', () => 
   expect(c.shared.log).toHaveLength(0)
   expect(capText(c, 'section', 'abcdef')).toBe('abcde')
   expect(c.shared.log).toHaveLength(1)
-  expect(c.shared.log[0]!.kind).toBe('charter')
+  expect(c.shared.log[0]!.kind).toBe('leader')
   // A shape without a cap is not cut.
   expect(capText(c, 'toolContext', 'abcdef')).toBe('abcdef')
 })
@@ -54,14 +54,14 @@ test('the ledger counts token estimates and marks the state dirty', () => {
   saved(c, 50)
   acted(c)
   acted(c, 2)
-  expect(c.shared.ledger.charter).toEqual({ added: 1001, saved: 50, acted: 3 })
+  expect(c.shared.ledger.leader).toEqual({ added: 1001, saved: 50, acted: 3 })
   expect(c.shared.dirty).toBe(true)
 })
 
 test('fail keeps a short redacted error; setOn clears the switch-off', () => {
   const c = ctxOf()
   fail(c, new Error('password=hunter2 ' + 'y'.repeat(200)))
-  const h = c.shared.health.charter
+  const h = c.shared.health.leader
   expect(h.lastErr).not.toContain('hunter2')
   expect(h.lastErr!.length).toBeLessThanOrEqual(120)
   setOff(c, 'not installed')

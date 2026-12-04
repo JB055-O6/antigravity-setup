@@ -17,7 +17,8 @@ const RTK_REWRITE: Rewrite = (cmd) => {
 // Hooks here stand for the engine beneath the plugin.
 function quiet(on: On, env: Record<string, string> = {}) {
   mock.store(on)
-  mock.env(on, env)
+  // light, the mode these tests run in unless one names another; the default with no variable is off.
+  mock.env(on, { COMPANY_RTK_MODE: 'light', ...env })
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
@@ -593,8 +594,8 @@ test('under CI rtk is off (cloud) and never probed', async ($, on) => {
   expect(read('health').rtk).toMatchObject({ on: false, off: 'cloud', fails: 0 })
 })
 
-for (const [env, want] of [[{}, 'diff a b'], [{ COMPANY_RTK_MODE: 'full' }, 'rtk diff a b']] as [Record<string, string>, string][]) {
-  test(`mode ${env.COMPANY_RTK_MODE ?? 'light (the default)'}: diff is full only, grep is in both`, async ($, on) => {
+for (const [env, want] of [[{ COMPANY_RTK_MODE: 'light' }, 'diff a b'], [{ COMPANY_RTK_MODE: 'full' }, 'rtk diff a b']] as [Record<string, string>, string][]) {
+  test(`mode ${env.COMPANY_RTK_MODE}: diff is full only, grep is in both`, async ($, on) => {
     quiet(on, env)
     rtk(on, { rewrite: (c) => ({ stdout: `rtk ${c}`, exitCode: 3 }) })
     perms(on)
@@ -607,8 +608,8 @@ for (const [env, want] of [[{}, 'diff a b'], [{ COMPANY_RTK_MODE: 'full' }, 'rtk
 }
 
 // Ruling: rtk offers these (exit 0), and both permission checks allow them; none is ever rewritten.
-for (const env of [{}, { COMPANY_RTK_MODE: 'full' }] as Record<string, string>[]) {
-  test(`mode ${env.COMPANY_RTK_MODE ?? 'light'}: a mutating command is never rewritten`, async ($, on) => {
+for (const env of [{ COMPANY_RTK_MODE: 'light' }, { COMPANY_RTK_MODE: 'full' }] as Record<string, string>[]) {
+  test(`mode ${env.COMPANY_RTK_MODE}: a mutating command is never rewritten`, async ($, on) => {
     quiet(on, env)
     const r = rtk(on, { rewrite: (c) => ({ stdout: `rtk ${c}`, exitCode: 0 }) })
     perms(on)
@@ -643,4 +644,31 @@ test('project rtk filters: one notice, and company never runs rtk trust', async 
   await $.session.start({ ...START })
   expect(notices.filter((n) => n.includes('.rtk/filters.toml'))).toEqual(['company · RTK · This repo has RTK filters in .rtk/filters.toml. Company does not trust them.'])
   expect(r.runs.some((a) => a.includes('trust'))).toBe(false)
+})
+
+test('the default mode is off: rtk is found but rewrites nothing and gives the leader no line', async ($, on) => {
+  quiet(on, { COMPANY_RTK_MODE: '' })
+  on('prompt.compose', () => ({ sections: [] }))
+  const r = rtk(on)
+  perms(on)
+  const seen = bash(on)
+  await $.session.start({ ...START })
+  await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(seen).toEqual(['git status'])
+  expect(r.rewrites()).toEqual([])
+  const text = (await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })).sections[0]!.text
+  expect(text).not.toContain('RTK is on')
+})
+
+test('a mode that is on gives the leader one short rtk line; the default gives none', async ($, on) => {
+  quiet(on)
+  on('prompt.compose', () => ({ sections: [] }))
+  rtk(on)
+  perms(on)
+  bash(on)
+  await $.session.start({ ...START })
+  const text = (await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })).sections[0]!.text
+  const line = text.split('\n').find((l) => l.startsWith('RTK is on'))
+  expect(line).toBeDefined()
+  expect(line!.length).toBeLessThanOrEqual(320)
 })

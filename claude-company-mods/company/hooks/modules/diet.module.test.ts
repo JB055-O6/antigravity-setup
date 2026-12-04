@@ -1,6 +1,5 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import { CHARTER } from '../charter'
 import { estimateTokens } from '../core'
 import { readNote } from '../diet'
 
@@ -78,14 +77,14 @@ test('a capped read adds saved tokens to the ledger', async ($, on) => {
   expect(ledger().diet).toEqual({ added: estimateTokens(readNote(BIG).length), saved: estimateTokens(BIG - 1000), acted: 1 })
 })
 
-test('the charter adds its chars to the ledger once per compose', async ($, on) => {
+test('the leader adds its chars to the ledger once per compose', async ($, on) => {
   quiet(on)
   const ledger = state(on)
   on('prompt.compose', () => ({ sections: [] }))
   const compose = () =>
     $.prompt.compose({ model: 'test-model', promptModel: 'test-model', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
-  await compose()
+  const { sections } = await compose()
   await compose()
   await $.session.end({ ...END })
-  expect(ledger().charter).toEqual({ added: 2 * estimateTokens(CHARTER.length), saved: 0, acted: 0 })
+  expect(ledger().leader).toEqual({ added: 2 * estimateTokens(sections[0]!.text.length), saved: 0, acted: 0 })
 })

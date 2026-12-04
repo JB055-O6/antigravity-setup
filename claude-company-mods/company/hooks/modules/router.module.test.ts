@@ -1,6 +1,9 @@
 import type { On } from 'claude-code'
 import { expect, mock, test, type Plugin } from 'claude-code/testing'
-import { DIET_BLOCK } from '../diet'
+import { subagentBlock } from '../leader'
+import { BUNDLED } from '../savers'
+
+const DIET_BLOCK = subagentBlock(BUNDLED, {})
 
 const ENGINE = { plugin: 'engine', tier: 'core' } as const
 const SPAWN = {

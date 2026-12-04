@@ -1,21 +1,14 @@
-// Diet: caps big file reads and search output, main loop and subagents alike, and tells each
-// subagent to report in short form.
+// Diet: caps big file reads and search output, main loop and subagents alike.
 import type { EngineInterface, MatchedHook, On } from 'claude-code'
-import { acted, added, beneath, capText, estimateTokens, fail, isOn, noteOf, ok, saved, type Ctx } from '../core'
-import { DIET_BLOCK, GREP_LINES, READ_LINES, dietPrompt, readNote, shouldCapRead } from '../diet'
+import { acted, added, beneath, estimateTokens, fail, isOn, noteOf, ok, saved, type Ctx } from '../core'
+import { GREP_LINES, READ_LINES, readNote, shouldCapRead } from '../diet'
 import { showStatus } from '../host'
 import { ready, save } from '../persist'
 
-type Spawn = MatchedHook<'agent.spawn', {}>
 type Read = MatchedHook<'tool.call', { readonly tool: 'Read' }>
 type Grep = MatchedHook<'tool.call', { readonly tool: 'Grep' }>
 
 export function registerDiet(on: On, ctx: Ctx): void {
-  on('agent.spawn', {}, async ($, e, next) => {
-    await ready($, ctx.shared)
-    if (!isOn(ctx)) return next(e)
-    try { const r = await dietSpawn($, e, beneath(next), ctx); ok(ctx); return r } catch (err) { fail(ctx, err); throw err }
-  })
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     await ready($, ctx.shared)
     if (!isOn(ctx)) return next(e)
@@ -26,25 +19,6 @@ export function registerDiet(on: On, ctx: Ctx): void {
     if (!isOn(ctx)) return next(e)
     try { const r = await dietGrep($, e, beneath(next), ctx); ok(ctx); return r } catch (err) { fail(ctx, err); throw err }
   })
-}
-
-// The compact-report block: not for forks, teammates, resumes or workflow agents.
-// The host's spawn hook above shows the status once, after the route is counted.
-async function dietSpawn($: EngineInterface, e: Parameters<Spawn>[1], next: Parameters<Spawn>[2], ctx: Ctx) {
-  const prompt = e.fork || e.isTeammate || e.resume || e.workflow ? null : dietPrompt(e.prompt, capText(ctx, 'subagentPrompt', DIET_BLOCK))
-  if (prompt === null) return next(e)
-  const result = await next({ ...e, prompt })
-  try {
-    if (!result.deny) {
-      added(ctx, prompt.length - e.prompt.length)
-      acted(ctx)
-      noteOf(ctx, 'subagent told to report in 25 lines or less')
-      void save($, ctx.shared)
-    }
-  } catch {
-    // Bookkeeping must never disturb the spawn.
-  }
-  return result
 }
 
 // A whole-file Read of a big text file gets READ_LINES lines and a note on how to read on.

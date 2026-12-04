@@ -94,7 +94,26 @@ test('ledger survives a reload', async ($, on) => {
   expect(ledger.value.router).toEqual({ added: 0, saved: 0, acted: 0 })
   expect(health.value.rtk).toEqual({ on: false, fails: 3, streak: 3, lastErr: 'Error: boom', off: 'errors' })
   expect(health.value.graph).toMatchObject({ on: false, off: 'env' })
-  expect(health.value.charter).toEqual({ on: true, fails: 0, streak: 0 })
+  expect(health.value.leader).toEqual({ on: true, fails: 0, streak: 0 })
+})
+
+test('a restore holding the old charter keys loads clean, and the leader starts at zero', async ($, on) => {
+  engine(on)
+  store(on)
+  mock.env(on, { COMPANY_OFF: 'graph' })
+  const held = state(on, {
+    ledger: { value: { shape: 'ledger-1', value: { charter: { added: 900, saved: 0, acted: 0 }, diet: { added: 1, saved: 2, acted: 3 } } }, version: 2 },
+    health: { value: { shape: 'health-1', value: { charter: { on: false, fails: 3, streak: 3, off: 'errors' } } }, version: 2 },
+  })
+  await $.session.start({ ...START })
+  await $.session.end({ ...END })
+  const ledger = (held.ledger!.value as { value: Record<string, unknown> }).value
+  const health = (held.health!.value as { value: Record<string, unknown> }).value
+  expect(ledger.leader).toEqual({ added: 0, saved: 0, acted: 0 })
+  expect(ledger.diet).toEqual({ added: 1, saved: 2, acted: 3 })
+  expect(health.leader).toEqual({ on: true, fails: 0, streak: 0 })
+  expect(ledger.charter).toBeUndefined()
+  expect(health.charter).toBeUndefined()
 })
 
 test('economy stays on after reload at 72%', async ($, on) => {

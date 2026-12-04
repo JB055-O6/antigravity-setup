@@ -35,9 +35,9 @@ test('session.start registers the five crew agents', async ($, on) => {
   expect(Object.keys(by).sort()).toEqual(['architect', 'builder', 'reviewer', 'sage', 'scout'])
   expect(by.scout).toMatchObject({ model: 'haiku', effort: 'medium' })
   expect(by.builder).toMatchObject({ model: 'sonnet', effort: 'medium' })
-  expect(by.reviewer).toMatchObject({ model: 'opus', effort: 'max' })
-  expect(by.architect).toMatchObject({ model: 'opus', effort: 'xhigh' })
-  expect(by.sage).toMatchObject({ model: 'opus', effort: 'max' })
+  expect(by.reviewer).toMatchObject({ model: 'opus', effort: 'high' })
+  expect(by.architect).toMatchObject({ model: 'opus', effort: 'high' })
+  expect(by.sage).toMatchObject({ model: 'opus', effort: 'high' })
   expect(by.scout!.tools).toEqual(['Read', 'Glob', 'Grep', 'Bash', 'WebFetch', 'WebSearch'])
   expect(by.reviewer!.tools).toEqual(['Read', 'Glob', 'Grep', 'Bash'])
   expect(by.builder!.tools).toBeUndefined()
@@ -73,8 +73,8 @@ test('routed spawns are sent on with the model, and tallied', async ($, on) => {
   expect(seen[1]!.model).toBe('sonnet')
   expect(statuses).toEqual([
     // Each spawn also took the context diet's report block (the ` · n diet` suffix).
-    'company · 1 subagents routed · 0 efforts governed · 1 diet',
-    'company · 2 subagents routed · 0 efforts governed · 2 diet',
+    'company · 1 subagents routed · 0 efforts governed',
+    'company · 2 subagents routed · 0 efforts governed',
   ])
 })
 

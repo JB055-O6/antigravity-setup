@@ -1,4 +1,5 @@
 import type { Panel, PanelLine } from '../types'
+import { DIRECTIVE_PLUGINS } from './directives'
 
 export const PANE_ID = 'company'
 
@@ -27,7 +28,8 @@ export function panelBlocks(p: Panel): Block[] {
     p.fiveHour === undefined && p.week === undefined
       ? 'Limits: no data yet (it comes after Claude finishes a reply)'
       : `Limits: 5-hour ${Math.round(p.fiveHour ?? 0)}% · week ${Math.round(p.week ?? 0)}%`
-  const dirOn = p.directives.filter((d) => d.on).length
+  const savers = p.directives.filter((d) => (DIRECTIVE_PLUGINS as readonly string[]).includes(d.name))
+  const dirOn = savers.filter((d) => d.on).length
   const none = (xs: string[], t: string) => (xs.length ? xs : [t])
   return [
     {
@@ -81,7 +83,7 @@ export function panelBlocks(p: Panel): Block[] {
     },
     {
       name: 'DIRECTIVES',
-      ok: p.directives.length > 0 && dirOn === p.directives.length,
+      ok: savers.length > 0 && dirOn === savers.length,
       what: 'ponytail, headroom, i-have-adhd, caveman: how Claude works and writes.',
       lines: [p.directives.length ? p.directives.map((d) => `${d.name} ${d.on ? 'ON' : 'OFF'}`).join(' · ') : 'Checking…'],
     },

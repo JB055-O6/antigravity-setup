@@ -1,21 +1,27 @@
-// The four plugins every mod runs under. Their short rules are built into the
-// charter and the subagent block, so they hold even when a plugin is off.
+import type { Shared } from './core'
+import type { SaverId } from './savers'
+// The four saver plugins whose rules the leader carries, so they hold even when a plugin is off.
 export const DIRECTIVE_PLUGINS = ['ponytail', 'i-have-adhd', 'headroom', 'caveman'] as const
 
-// Which of the four are on: enabled in settings ({ "name@marketplace": true }) or
-// loaded in the session (account-synced plugins are not in that settings key).
-export function directiveState(enabled: unknown, loaded: readonly string[] = []): { name: string; on: boolean }[] {
-  const on = new Set<string>(loaded.map((id) => id.split('@')[0] ?? id))
-  if (enabled && typeof enabled === 'object') {
-    for (const [id, v] of Object.entries(enabled as Record<string, unknown>)) if (v === true) on.add(id.split('@')[0] ?? id)
+// The six things the leader carries or uses: the four savers (on while the leader is on; the why says
+// whether the text is the installed plugin's or the bundled copy), then rtk and graphify (on, or why not).
+export function directiveState(s: Pick<Shared, 'health' | 'leader'>): { name: string; on: boolean; why: string }[] {
+  const lead = s.health.leader.on
+  const saver = (name: string) => ({ name, on: lead, why: s.leader.source?.[name as SaverId] === 'bundled' ? 'leader (bundled copy)' : 'leader' })
+  const tool = (name: string, id: 'rtk' | 'graph') => {
+    const h = s.health[id]
+    return { name, on: h.on, why: h.on ? 'on' : (h.off ?? 'off') }
   }
-  return DIRECTIVE_PLUGINS.map((name) => ({ name, on: on.has(name) }))
+  return [...DIRECTIVE_PLUGINS.map(saver), tool('rtk', 'rtk'), tool('graphify', 'graph')]
 }
 
 // One status note: "directives 4/4" or "directives 3/4, missing ponytail".
 export function directivesNote(enabled: unknown, loaded: readonly string[] = []): string {
-  const s = directiveState(enabled, loaded)
-  const missing = s.filter((d) => !d.on).map((d) => d.name)
-  const head = `directives ${s.length - missing.length}/${s.length}`
+  const on = new Set<string>(loaded.map((id) => id.split('@')[0] ?? id))
+  if (enabled && typeof enabled === 'object') {
+    for (const [id, v] of Object.entries(enabled as Record<string, unknown>)) if (v === true) on.add(id.split('@')[0] ?? id)
+  }
+  const missing = DIRECTIVE_PLUGINS.filter((n) => !on.has(n))
+  const head = `directives ${DIRECTIVE_PLUGINS.length - missing.length}/${DIRECTIVE_PLUGINS.length}`
   return missing.length ? `${head}, missing ${missing.join(', ')}` : head
 }

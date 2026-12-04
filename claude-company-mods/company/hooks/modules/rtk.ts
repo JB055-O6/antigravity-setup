@@ -25,11 +25,11 @@ const RUN_MS = 2000
 const VERSION = (stdout: string) => /^rtk \d/.test(stdout)
 // A shell's own line when the Bash tool cannot find rtk, as a whole line: bash, sh, dash, ksh (also
 // Git Bash's `C:/Program Files/Git/usr/bin/bash.exe: line 1: ...`), zsh (`zsh:1:`, `(eval):1:`),
-// Ubuntu's bare `rtk: command not found`, cmd. A shell's path starts at a root or a drive and holds
+// Ubuntu's bare `rtk: command not found` and `Command 'rtk' not found, ...`, cmd. A shell's path starts at a root or a drive and holds
 // no `:` after it, so a grep hit (`./notes.txt:3:zsh: ...`, `a:zsh:1: ...`) or an indented quote is not one.
 // shortcut: a quoted line with no file before it (`grep "rtk: command not found" one-file`) still counts (one rerun, rtk off); upgrade if that shows up in use.
 const NOT_FOUND =
-  /^(?:(?:[A-Za-z]:)?[\\/][^:\n]*[\\/])?(?:(?:ba|z|da|k)?sh(?:\.exe)?: (?:line \d+: |\d+: )?rtk: (?:command )?not found|(?:zsh|\(eval\))(?::\d+)?: command not found: rtk)\r?$|^rtk: command not found\r?$|^'rtk' is not recognized as an internal or external command/m
+  /^(?:(?:[A-Za-z]:)?[\\/][^:\n]*[\\/])?(?:(?:ba|z|da|k)?sh(?:\.exe)?: (?:line \d+: |\d+: )?rtk: (?:command )?not found|(?:zsh|\(eval\))(?::\d+)?: command not found: rtk)\r?$|^rtk: command not found\r?$|^Command 'rtk' not found\b|^'rtk' is not recognized as an internal or external command/m
 // The rewrites the per-call check may allow: this many at most, the oldest dropped first.
 const KEEP = 200
 // rtk reads a repo's own filters only after `rtk trust`, which company never runs.

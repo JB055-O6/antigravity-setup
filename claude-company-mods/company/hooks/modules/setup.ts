@@ -15,8 +15,8 @@ import { GRAPHIFY, RTK } from '../pins'
 type Start = MatchedHook<'session.start', {}>
 // What setup added: the plugin entry, the list and the env it made (undo keeps what the person had),
 // and ponytail's mode before setup (`was` absent: no value).
-// `keys` are the model, idle-compaction and env names setup set because they were absent (`env.NAME` for an env one).
-type Added = { plugins: string[]; made: string[]; ponytail?: { was?: unknown }; keys?: string[] }
+// `keys` are the lever names setup set (`env.NAME` for an env one), each with the value it wrote.
+type Added = { plugins: string[]; made: string[]; ponytail?: { was?: unknown }; keys?: Record<string, unknown> }
 // Where setup works on this machine. `key` names the RTK build (`linux-x64`); none for an unknown machine.
 // `settings` is under CLAUDE_CONFIG_DIR when it is set, as the engine reads it.
 type Place = { win: boolean; key?: string; sep: string; bin: string; settings: string; dl: string }
@@ -24,13 +24,20 @@ type Place = { win: boolean; key?: string; sep: string; bin: string; settings: s
 type End = { reason?: string; text: string }
 
 export const QUESTION =
-  'Company can set up this machine. It installs RTK and graphify, and loads Company first. It sets ponytail to ultra. It sets the model to sonnet, if you set none. It turns off fast mode, goal check-ins and idle compaction, if you set none. It changes your settings.json and keeps a copy. Set it up now?'
+  'Company can set up this machine. It installs RTK and graphify, and loads Company first. It sets ponytail to ultra. It sets the model to sonnet. It turns off fast mode, goal check-ins and idle compaction. It skips each one you already set. It changes your settings.json and keeps a copy. Set it up now?'
 export const COMPANY = 'company@synced'
 // ponytail (5.3.3) reads this env first: its own band and texts then say ultra, as the leader does.
 export const PONYTAIL = 'PONYTAIL_DEFAULT_MODE'
-// Cost levers setup sets only when the person has not (docs: settings-reference `model`, `idleCompaction`; env-vars table).
-export const TOP_KEYS: Record<string, unknown> = { model: 'sonnet', idleCompaction: false }
+// Cost levers. Each is set only when none of its related names is set, in the settings (top-level key
+// or env) or in the process env. Docs: settings-reference (`model`, `idleCompaction`, `fastMode`),
+// env-vars (DISABLE_FAST_MODE, GOAL_CHECKIN_MINUTES, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_MODEL, IDLE_COMPACT_MIN_TOKENS).
 export const ENV_KEYS: Record<string, string> = { CLAUDE_CODE_DISABLE_FAST_MODE: '1', CLAUDE_CODE_GOAL_CHECKIN_MINUTES: '0' }
+const LEVERS: { set: string; value: unknown; top: string[]; env: string[] }[] = [
+  { set: 'model', value: 'sonnet', top: ['model'], env: ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL'] },
+  { set: 'idleCompaction', value: false, top: ['idleCompaction'], env: ['CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS'] },
+  { set: 'env.CLAUDE_CODE_DISABLE_FAST_MODE', value: ENV_KEYS.CLAUDE_CODE_DISABLE_FAST_MODE, top: ['fastMode'], env: ['CLAUDE_CODE_DISABLE_FAST_MODE'] },
+  { set: 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES', value: ENV_KEYS.CLAUDE_CODE_GOAL_CHECKIN_MINUTES, top: [], env: ['CLAUDE_CODE_GOAL_CHECKIN_MINUTES'] },
+]
 const BASE = `https://github.com/rtk-ai/rtk/releases/download/${RTK.version}`
 const GRAPHIFY_VERSION = GRAPHIFY.split('==')[1]
 const GRAPHIFY_RE = new RegExp(`^graphify ${GRAPHIFY_VERSION?.replace(/\./g, '\\.')}(\\s|$)`)
@@ -184,7 +191,7 @@ async function setUp($: EngineInterface): Promise<End> {
   // its name in Bash, and your own terminal needs the PATH too.
   const away = [...new Set([rtk, typeof graph === 'string' ? graph : ''].filter((b) => /[\\/]/.test(b)).map(folderOf))]
   const path = away.length ? ` Add ${away.join(' and ')} to your PATH. Then start a new session.` : ''
-  const merged = mergeSettings(was)
+  const merged = mergeSettings(was, await processEnv($))
   if ('refuse' in merged) return refused(p, merged.refuse)
   const saved = await writeSettings($, p.settings, merged)
   if (saved === 'changed') {
@@ -194,7 +201,7 @@ async function setUp($: EngineInterface): Promise<End> {
     (merged.added.plugins.length || merged.added.ponytail || merged.added.keys ? `Company changed ${p.settings}.` : `${p.settings} needs no change.`) +
     (merged.added.plugins.length ? ' Company loads first from the next session.' : '') +
     (merged.added.ponytail ? ` It sets ${PONYTAIL} to ultra.` : '') +
-    (merged.added.keys ? ` It sets ${merged.added.keys.join(', ')}.` : '') +
+    (merged.added.keys ? ` It sets ${Object.keys(merged.added.keys).join(', ')}.` : '') +
     (saved.bak ? ` A copy of your settings from ${saved.since} is in ${saved.bak}.` : '')
   if (typeof graph !== 'string') return { reason: graph.reason, text: `RTK ${RTK.version.slice(1)} is on this machine.${path} ${done} ${graph.text}` }
   return { text: `Setup is done. RTK ${RTK.version.slice(1)} and graphify ${GRAPHIFY_VERSION} are on this machine.${path} ${done}` }
@@ -338,12 +345,12 @@ async function writeSettings($: EngineInterface, path: string, merged: { text: s
   const rec = await $.store.get('setupAdded')
   // ponytail's mode just before this run: undo gives back what the person had last.
   const ponytail = merged.added.ponytail ?? (isRecord(rec) && isRecord(rec.ponytail) ? rec.ponytail : undefined)
-  const keys = [...new Set([...listOf(rec, 'keys'), ...(merged.added.keys ?? [])])]
+  const keys = { ...keysOf(rec), ...merged.added.keys }
   await $.store.set('setupAdded', {
     plugins: [...new Set([...listOf(rec, 'plugins'), ...merged.added.plugins])],
     made: [...new Set([...listOf(rec, 'made'), ...merged.added.made])],
     ...(ponytail ? { ponytail } : {}),
-    ...(keys.length ? { keys } : {}),
+    ...(Object.keys(keys).length ? { keys } : {}),
   })
   await $.fs.write(path, merged.text)
   return since === undefined ? {} : { bak, since }
@@ -358,7 +365,7 @@ export async function undoSetup($: EngineInterface, st: Shared): Promise<void> {
     const p = await place($)
     if (!p) return tell($, 'Undo stopped: Company cannot find your home folder. Company made no changes.')
     const rec = await $.store.get('setupAdded')
-    const added = { plugins: listOf(rec, 'plugins'), made: listOf(rec, 'made'), keys: listOf(rec, 'keys'), ...(isRecord(rec) && isRecord(rec.ponytail) ? { ponytail: rec.ponytail } : {}) }
+    const added = { plugins: listOf(rec, 'plugins'), made: listOf(rec, 'made'), keys: keysOf(rec), ...(isRecord(rec) && isRecord(rec.ponytail) ? { ponytail: rec.ponytail } : {}) }
     const now = await readText($, p.settings)
     const out = now === undefined ? { text: '', removed: 0 } : unmergeSettings(now, added)
     if ('refuse' in out) return tell($, `Undo stopped: ${p.settings} ${out.refuse}. Company made no changes. Correct the file. Then select Undo setup again.`)
@@ -377,7 +384,7 @@ export async function undoSetup($: EngineInterface, st: Shared): Promise<void> {
 
 // The settings with Company at the front of prependPlugins (the person's order stays) and ponytail's
 // mode ultra, what was added, and the old text; or why not.
-export function mergeSettings(text: string | undefined): { text: string; was?: string; added: Added } | { refuse: string } {
+export function mergeSettings(text: string | undefined, proc: ReadonlySet<string> = new Set()): { text: string; was?: string; added: Added } | { refuse: string } {
   const s = parse(text)
   if (typeof s === 'string') return { refuse: s }
   const made = [...(s.prependPlugins === undefined ? ['prependPlugins'] : []), ...(s.env === undefined ? ['env'] : [])]
@@ -387,11 +394,15 @@ export function mergeSettings(text: string | undefined): { text: string; was?: s
   const env = (s.env ??= {}) as Record<string, unknown>
   const ponytail = env[PONYTAIL] === 'ultra' ? undefined : PONYTAIL in env ? { was: env[PONYTAIL] } : {}
   env[PONYTAIL] = 'ultra'
-  // Only an absent name is set: a value the person chose stays.
-  const keys: string[] = []
-  for (const [k, v] of Object.entries(TOP_KEYS)) if (!(k in s)) { s[k] = v; keys.push(k) }
-  for (const [k, v] of Object.entries(ENV_KEYS)) if (!(k in env)) { env[k] = v; keys.push(`env.${k}`) }
-  return { text: `${JSON.stringify(s, null, 2)}\n`, ...(text !== undefined ? { was: text } : {}), added: { plugins: first, made, ...(ponytail ? { ponytail } : {}), ...(keys.length ? { keys } : {}) } }
+  // A lever is set only when none of its related names is: a choice of the person stays.
+  const keys: Record<string, unknown> = {}
+  for (const l of LEVERS) {
+    if (l.top.some((k) => k in s) || l.env.some((k) => k in env || proc.has(k))) continue
+    if (l.set.startsWith('env.')) env[l.set.slice(4)] = l.value
+    else s[l.set] = l.value
+    keys[l.set] = l.value
+  }
+  return { text: `${JSON.stringify(s, null, 2)}\n`, ...(text !== undefined ? { was: text } : {}), added: { plugins: first, made, ...(ponytail ? { ponytail } : {}), ...(Object.keys(keys).length ? { keys } : {}) } }
 }
 
 // The settings with the recorded additions taken out, and how many. A list setup made goes when it
@@ -416,11 +427,11 @@ export function unmergeSettings(text: string, added: Added): { text: string; rem
     else delete env[PONYTAIL]
     removed += 1
   }
-  // A lever goes only while it still holds the value setup set: a later choice of the person stays.
-  for (const k of added.keys ?? []) {
-    const [home, name] = k.startsWith('env.') ? [env, k.slice(4)] : [s, k]
-    const set = k.startsWith('env.') ? ENV_KEYS[name!] : TOP_KEYS[name!]
-    if (isRecord(home) && name !== undefined && home[name] === set) {
+  // A lever goes only while it still holds the value setup wrote: a later choice of the person stays.
+  for (const [k, wrote] of Object.entries(added.keys ?? {})) {
+    const name = k.startsWith('env.') ? k.slice(4) : k
+    const home = k.startsWith('env.') ? env : s
+    if (isRecord(home) && name in home && home[name] === wrote) {
       delete home[name]
       removed += 1
     }
@@ -448,7 +459,29 @@ function readFlag(v: unknown): { state: SetupState; reason?: string } | undefine
   return { state: v.state, ...(typeof v.reason === 'string' ? { reason: v.reason } : {}) }
 }
 
-function listOf(rec: unknown, key: 'plugins' | 'made' | 'keys'): string[] {
+// The levers setup recorded, with the value it wrote for each.
+function keysOf(rec: unknown): Record<string, unknown> {
+  const v = isRecord(rec) ? rec.keys : undefined
+  return isRecord(v) ? v : {}
+}
+
+// The related env names set in the process env (an unreadable one counts as unset, a slow one too).
+async function processEnv($: EngineInterface): Promise<Set<string>> {
+  const set = new Set<string>()
+  // The engine needs each name spelled out at the call.
+  const got = (name: string, v: Promise<string | undefined>) => v.then((x) => void (x !== undefined && set.add(name)), () => {})
+  const read = Promise.all([
+    got('ANTHROPIC_MODEL', $.env.get('ANTHROPIC_MODEL')),
+    got('ANTHROPIC_DEFAULT_MODEL', $.env.get('ANTHROPIC_DEFAULT_MODEL')),
+    got('CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS', $.env.get('CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS')),
+    got('CLAUDE_CODE_DISABLE_FAST_MODE', $.env.get('CLAUDE_CODE_DISABLE_FAST_MODE')),
+    got('CLAUDE_CODE_GOAL_CHECKIN_MINUTES', $.env.get('CLAUDE_CODE_GOAL_CHECKIN_MINUTES')),
+  ]).then(() => {})
+  await within($, read, FLAG_MS)
+  return set
+}
+
+function listOf(rec: unknown, key: 'plugins' | 'made'): string[] {
   const v = isRecord(rec) ? rec[key] : undefined
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 }

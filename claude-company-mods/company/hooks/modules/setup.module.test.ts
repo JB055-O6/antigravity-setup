@@ -159,7 +159,7 @@ test('Yes: one box at start, Company first, ponytail ultra, no allow rule, a bac
   expect(s.idleCompaction).toBe(false)
   expect(w.files[BAK]).toBe(OLD)
   expect(w.writes).toEqual([BAK, SETTINGS])
-  expect(w.held.setupAdded).toEqual({ plugins: [COMPANY], made: ['env'], ponytail: {}, keys: ['idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'] })
+  expect(w.held.setupAdded).toEqual({ plugins: [COMPANY], made: ['env'], ponytail: {}, keys: { idleCompaction: false, 'env.CLAUDE_CODE_DISABLE_FAST_MODE': '1', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES': '0' } })
   expect(w.held.setup).toEqual({ state: 'done' })
   expect(w.notices.length).toBe(1)
   expect(w.notices[0]).toContain('Setup is done.')
@@ -369,8 +369,8 @@ test('mergeSettings keeps the order, adds Company once, and refuses what it cann
   expect('refuse' in m).toBe(false)
   if ('refuse' in m) return
   expect(JSON.parse(m.text)).toEqual({ permissions: { allow: ['a'] }, prependPlugins: ['x', COMPANY], model: 'sonnet', idleCompaction: false, env: { [PONYTAIL]: 'ultra', ...ENV_KEYS } })
-  expect(m.added).toEqual({ plugins: [], made: ['env'], ponytail: {}, keys: ['model', 'idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'] })
-  expect((mergeSettings('  \n') as { added: unknown }).added).toEqual({ plugins: [COMPANY], made: ['prependPlugins', 'env'], ponytail: {}, keys: expect.any(Array) })
+  expect(m.added).toEqual({ plugins: [], made: ['env'], ponytail: {}, keys: { model: 'sonnet', idleCompaction: false, 'env.CLAUDE_CODE_DISABLE_FAST_MODE': '1', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES': '0' } })
+  expect((mergeSettings('  \n') as { added: unknown }).added).toEqual({ plugins: [COMPANY], made: ['prependPlugins', 'env'], ponytail: {}, keys: expect.any(Object) })
   expect(mergeSettings('[1]')).toEqual({ refuse: 'is not a JSON object' })
   expect(mergeSettings('{"prependPlugins":"x"}')).toEqual({ refuse: 'has a prependPlugins that is not a list' })
   expect(mergeSettings('{"env":["x"]}')).toEqual({ refuse: 'has an env that is not an object' })
@@ -554,7 +554,8 @@ test('a download with the pinned SHA-256: unpacked and checked in the run folder
     session: { machine: async () => ({ sysname: 'Linux', release: '6.8.0', machine: 'x86_64' }), append: async () => undefined },
     env: { get: async (k: string) => (k === 'HOME' ? '/home/me' : undefined) },
     store: { get: async (k: string) => held[k], set: async (k: string, v: unknown) => void (held[k] = v), delete: async (k: string) => void delete held[k] },
-    clock: { now: async () => 5_000_000 },
+    // A sleep that never ends: the env read finishes first.
+    clock: { now: async () => 5_000_000, sleep: () => new Promise<void>(() => {}) },
     ui: { status: () => undefined },
     fs: {
       read: async (path: string, o?: { offset?: number; length?: number }) => {
@@ -627,20 +628,20 @@ for (const [name, mine, value, key] of LEVERS) {
     const s = JSON.parse(m.text)
     const got = key.startsWith('env.') ? s.env[name] : s[name]
     expect(got).toEqual(value)
-    expect(m.added.keys).not.toContain(key)
+    expect(Object.keys(m.added.keys ?? {})).not.toContain(key)
     // The other three are set and recorded.
-    expect(m.added.keys?.length).toBe(3)
+    expect(Object.keys(m.added.keys ?? {}).length).toBe(3)
     const u = unmergeSettings(m.text, m.added) as { text: string }
     const back = JSON.parse(u.text)
     expect(key.startsWith('env.') ? back.env[name] : back[name]).toEqual(value)
     const fresh = mergeSettings('{}')
     if ('refuse' in fresh) throw new Error(fresh.refuse)
-    expect(fresh.added.keys).toContain(key)
+    expect(Object.keys(fresh.added.keys ?? {})).toContain(key)
     expect(JSON.parse(fresh.text)).toMatchObject(key.startsWith('env.') ? { env: { [name]: ENV_KEYS[name] } } : { [name]: name === 'model' ? 'sonnet' : false })
   })
 }
 
-test('levers: undo leaves a lever the person changed after setup, and the record survives a second run', async ($, on) => {
+test('levers: undo leaves a lever the person changed after setup', () => {
   const m = mergeSettings('{}')
   if ('refuse' in m) throw new Error(m.refuse)
   const later = JSON.parse(m.text)
@@ -648,13 +649,69 @@ test('levers: undo leaves a lever the person changed after setup, and the record
   later.env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES = '5'
   const u = JSON.parse((unmergeSettings(JSON.stringify(later), m.added) as { text: string }).text)
   expect(u).toEqual({ model: 'opus', env: { CLAUDE_CODE_GOAL_CHECKIN_MINUTES: '5' } })
+})
+
+test('undo compares with the value setup wrote; a name not in the file is not counted and forces no rewrite', () => {
+  const added = { plugins: [], made: [], keys: { model: 'haiku', gone: 'x', 'env.GONE': '1' } }
+  // The recorded value differs from the file's: stays. Names not in the file: not removed.
+  expect(unmergeSettings('{"model":"sonnet"}', added)).toMatchObject({ removed: 0 })
+  const u = unmergeSettings('{"model":"haiku","theme":"dark"}', added)
+  expect(u).toMatchObject({ removed: 1 })
+  expect(JSON.parse((u as { text: string }).text)).toEqual({ theme: 'dark' })
+})
+
+// Related names (settings top-level key, settings env, process env) that stop a lever.
+const RELATED: [string, string, Record<string, string> | undefined, string][] = [
+  ['fastMode in settings', '{"fastMode":false}', undefined, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
+  ['fast-mode env in settings', '{"env":{"CLAUDE_CODE_DISABLE_FAST_MODE":"0"}}', undefined, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
+  ['fast-mode env in process', '{}', { CLAUDE_CODE_DISABLE_FAST_MODE: '0' }, 'env.CLAUDE_CODE_DISABLE_FAST_MODE'],
+  ['ANTHROPIC_MODEL in settings', '{"env":{"ANTHROPIC_MODEL":"opus"}}', undefined, 'model'],
+  ['ANTHROPIC_DEFAULT_MODEL in settings', '{"env":{"ANTHROPIC_DEFAULT_MODEL":"opus"}}', undefined, 'model'],
+  ['ANTHROPIC_MODEL in process', '{}', { ANTHROPIC_MODEL: 'opus' }, 'model'],
+  ['ANTHROPIC_DEFAULT_MODEL in process', '{}', { ANTHROPIC_DEFAULT_MODEL: 'opus' }, 'model'],
+  ['idle-compact tokens in settings', '{"env":{"CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS":"150000"}}', undefined, 'idleCompaction'],
+  ['idle-compact tokens in process', '{}', { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '150000' }, 'idleCompaction'],
+  ['goal check-in in process', '{}', { CLAUDE_CODE_GOAL_CHECKIN_MINUTES: '10' }, 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'],
+]
+for (const [name, text, proc, key] of RELATED) {
+  test(`lever skipped when ${name}; the other three are set`, () => {
+    const m = mergeSettings(text, new Set(Object.keys(proc ?? {})))
+    if ('refuse' in m) throw new Error(m.refuse)
+    expect(Object.keys(m.added.keys ?? {})).not.toContain(key)
+    expect(Object.keys(m.added.keys ?? {}).length).toBe(3)
+  })
+}
+
+test('levers through the engine: a process env name skips its lever, and a run with only levers new writes and says so', async ($, on) => {
+  const w = world(on, { env: { HOME: '/home/me', ANTHROPIC_MODEL: 'opus' }, rtk: true, graphify: 'present', files: { [SETTINGS]: JSON.stringify({ prependPlugins: [COMPANY], env: { [PONYTAIL]: 'ultra' } }) } })
+  await $.session.start({ ...START })
+  await settle()
+  const s = JSON.parse(w.files[SETTINGS]!)
+  expect(s.model).toBeUndefined()
+  expect(s.idleCompaction).toBe(false)
+  expect(w.writes).toContain(SETTINGS)
+  expect(w.notices[0]).toContain(`Company changed ${SETTINGS}.`)
+  expect(w.notices[0]).toContain('It sets idleCompaction, env.CLAUDE_CODE_DISABLE_FAST_MODE, env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES.')
+  expect(w.notices[0]).not.toContain('loads first')
+})
+
+test('levers: setup run twice writes once, and the record keeps the values; nothing new says "needs no change"', async ($, on) => {
   const w = world(on, { rtk: true, graphify: 'present', files: { [SETTINGS]: '{}' } })
   await $.session.start({ ...START })
   await settle()
-  expect((w.held.setupAdded as { keys: string[] }).keys).toEqual(['model', 'idleCompaction', 'env.CLAUDE_CODE_DISABLE_FAST_MODE', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES'])
-  expect(w.notices[0]).toContain('It sets model, idleCompaction')
+  const rec = w.held.setupAdded as { keys: Record<string, unknown> }
+  expect(rec.keys).toEqual({ model: 'sonnet', idleCompaction: false, 'env.CLAUDE_CODE_DISABLE_FAST_MODE': '1', 'env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES': '0' })
+  // The flag cleared (as the pane's Set up does), then a second run on the same file.
+  const writes = w.writes.length
+  delete w.held.setup
+  await $.session.start({ ...START })
+  await settle()
+  expect(w.notices.length).toBe(2)
+  expect(w.notices[1]).toContain('needs no change')
+  expect(w.writes.length).toBe(writes)
+  expect((w.held.setupAdded as { keys: unknown }).keys).toEqual(rec.keys)
 })
 
 test('the box names the new levers in short sentences', () => {
-  for (const word of ['sonnet', 'fast mode', 'goal check-ins', 'idle compaction']) expect(QUESTION).toContain(word)
+  for (const word of ['sonnet', 'fast mode', 'goal check-ins', 'idle compaction', 'skips each one you already set']) expect(QUESTION).toContain(word)
 })

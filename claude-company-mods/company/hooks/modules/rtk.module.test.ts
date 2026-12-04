@@ -484,6 +484,7 @@ test('not found: each shell\'s own line counts (Git Bash and Ubuntu too); a grep
     "'rtk' is not recognized as an internal or external command,",
     // Ubuntu's command_not_found_handle.
     'rtk: command not found',
+    "Command 'rtk' not found, did you mean:",
   ]
   const quoted = [
     './notes.txt:3:zsh: command not found: rtk',
@@ -496,6 +497,8 @@ test('not found: each shell\'s own line counts (Git Bash and Ubuntu too); a grep
     ' /bin/bash: line 1: rtk: command not found',
     '    /usr/bin/bash: line 1: rtk: command not found',
     'a:zsh:1: command not found: rtk',
+    " Command 'rtk' not found, did you mean:",
+    '> Command \'rtk\' not found',
   ]
   // Each line in merged stdout (exit 0) and in an exit-127 error's text, with LF and with CRLF.
   const results = (line: string) =>

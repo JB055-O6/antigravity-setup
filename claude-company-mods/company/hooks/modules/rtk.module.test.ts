@@ -1,6 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import { NOT_FOUND } from './rtk'
+import { cannotFindRtk } from './rtk'
 
 const START = { cwd: '/repo', surface: 'terminal', isInteractive: true } as const
 const END = { reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } } as const
@@ -464,30 +464,46 @@ for (const [line, exit] of [['zsh:1: command not found: rtk', 0], ['(eval):1: co
   })
 }
 
-test('not found: each shell\'s own line counts (Git Bash too); a grep hit that quotes one never does', () => {
+test('not found: each shell\'s own line counts (Git Bash and Ubuntu too); a grep hit or an indented quote never does', () => {
   const shell = [
     '/bin/bash: line 1: rtk: command not found',
     'bash: rtk: command not found',
+    'bash: line 1: rtk: command not found',
     '/usr/bin/bash: line 1: rtk: command not found',
     'bash.exe: line 1: rtk: command not found',
     'C:/Program Files/Git/usr/bin/bash.exe: line 1: rtk: command not found',
     'C:\\Program Files\\Git\\usr\\bin\\bash.exe: line 1: rtk: command not found',
     '/bin/sh: 1: rtk: not found',
+    'sh: 1: rtk: not found',
+    '/bin/dash: 1: rtk: not found',
     'zsh: command not found: rtk',
     'zsh:1: command not found: rtk',
+    '/bin/zsh:1: command not found: rtk',
     '(eval):1: command not found: rtk',
     "'rtk' is not recognized as an internal or external command,",
+    // Ubuntu's command_not_found_handle.
+    'rtk: command not found',
   ]
-  const hits = [
+  const quoted = [
     './notes.txt:3:zsh: command not found: rtk',
     './notes.txt:4:/bin/bash: line 1: rtk: command not found',
     './a:3:(eval):1: command not found: rtk',
     'C:\\repo\\n.txt:3:bash: rtk: command not found',
     'C:/repo/n.txt:3:/bin/bash: line 1: rtk: command not found',
     'C:/repo/n.txt:3:zsh:1: command not found: rtk',
+    // A diff context line, an indented commit message line, grep with no -n on a one-letter file.
+    ' /bin/bash: line 1: rtk: command not found',
+    '    /usr/bin/bash: line 1: rtk: command not found',
+    'a:zsh:1: command not found: rtk',
   ]
-  expect(shell.filter((l) => !NOT_FOUND.test(`out\n${l}\nmore`))).toEqual([])
-  expect(hits.filter((l) => NOT_FOUND.test(`out\n${l}\nmore`))).toEqual([])
+  // Each line in merged stdout (exit 0) and in an exit-127 error's text, with LF and with CRLF.
+  const results = (line: string) =>
+    ['\n', '\r\n'].flatMap((nl) => {
+      const out = ['before', line, 'after'].join(nl)
+      return [{ result: { stdout: out, stderr: '', interrupted: false } }, { isError: true, result: `Exit code 127${nl}${out}`, text: `Exit code 127${nl}${out}` }]
+    })
+  expect(shell.filter((l) => !results(l).every(cannotFindRtk))).toEqual([])
+  expect(quoted.filter((l) => results(l).some(cannotFindRtk))).toEqual([])
 })
 
 // `false` is not a form rtk may run any more (ruling): a read-only form that fails stands in for it.

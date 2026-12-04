@@ -1,7 +1,7 @@
 // Bash cap: cuts huge Bash output, main loop and subagents alike. It keeps the head, the tail and
 // the error lines, and saves the whole output under the session scratchpad until the session ends.
 import type { EngineInterface, MatchedHook, On } from 'claude-code'
-import { capLimits, cutOutput, deleteArgv, dropNotice, kb, outDir } from '../bashcut'
+import { capLimits, cutOutput, cutTestOutput, deleteArgv, dropNotice, isTestRun, kb, outDir, TEST_OVER } from '../bashcut'
 import { acted, beneath, estimateTokens, fail, isOn, noteOf, ok, saved, type Ctx } from '../core'
 import { showStatus } from '../host'
 import { ready, save } from '../persist'
@@ -38,13 +38,19 @@ async function bashcapCall($: EngineInterface, e: Parameters<Bash>[1], next: Par
   if (typeof rec?.stdout !== 'string' || rec.isImage || rec.persistedOutputPath !== undefined) return r
   // The engine joins stderr into stdout (V11 probe), so stdout is the whole output.
   const lim = capLimits(ctx.shared.economy)
-  if (rec.stdout.length <= lim.over) return r
+  // A test runner's output has its own threshold (8 KB) and cut: the failures and the tail.
+  const test = typeof e.command === 'string' && isTestRun(e.command)
+  if (rec.stdout.length <= (test ? TEST_OVER : lim.over)) return r
   const path = await outPath($, e.tool_use_id)
-  let c = cutOutput(rec.stdout, path === undefined ? lim : { ...lim, path })
+  const cutIt = (p: string | undefined) => {
+    const t = test ? cutTestOutput(rec.stdout, p) : undefined
+    return t?.cut ? t : cutOutput(rec.stdout, p === undefined ? lim : { ...lim, path: p })
+  }
+  let c = cutIt(path)
   if (!c.cut) return r
   // Saved only once the cut is sure, so no file is left unused. A failed write is an expected case:
   // the marker then says "not saved", which is shorter than a path, so the cut still holds.
-  if (path !== undefined && !(await $.fs.write(path, rec.stdout).then(() => true, () => false))) c = cutOutput(rec.stdout, lim)
+  if (path !== undefined && !(await $.fs.write(path, rec.stdout).then(() => true, () => false))) c = cutIt(undefined)
   try {
     acted(ctx)
     saved(ctx, estimateTokens(c.originalChars - c.keptChars))

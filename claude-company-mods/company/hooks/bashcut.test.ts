@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { BASH_CAP, capCard, capLimits, cutOutput, deleteArgv, outDir } from './bashcut'
+import { BASH_CAP, capCard, capLimits, cutOutput, cutTestOutput, deleteArgv, isTestRun, outDir, TEST_OVER } from './bashcut'
 
 const PATH = '/sp/company-out/t1.txt'
 const CAP = { ...BASH_CAP, path: PATH }
@@ -117,4 +117,58 @@ test('the delete command: rm, or cmd rmdir with backslashes only on Windows', ()
   expect(deleteArgv('/sp/company-out', 'wsl')).toEqual(['rm', '-rf', '--', '/sp/company-out'])
   expect(deleteArgv('/sp/company-out', undefined)).toEqual(['rm', '-rf', '--', '/sp/company-out'])
   expect(deleteArgv(outDir('C:\\Users\\a b\\scratchpad')!, 'windows')).toEqual(['cmd', '/d', '/c', 'rmdir', '/s', '/q', 'C:\\Users\\a b\\scratchpad\\company-out'])
+})
+
+test('test runners are detected in every listed form', () => {
+  for (const c of [
+    'npm test', 'npm run test', 'npm test -- --watch=false', 'pnpm test', 'yarn test', 'pytest -x tests/', 'python -m pytest', 'python3 -m pytest -q',
+    'go test ./...', 'cargo test --all', 'phpunit', 'vendor/bin/phpunit', './vendor/bin/phpunit --filter X', 'php artisan test', 'artisan test',
+    'env CI=1 npm test', 'CI=1 FOO=2 pytest', 'npx pnpm test', 'uv run pytest', 'php vendor/bin/phpunit', 'env A=1 uv run python -m pytest',
+  ]) expect([c, isTestRun(c)]).toEqual([c, true])
+  for (const c of ['npm install', 'go build ./...', 'cat test.log', 'npm run build', 'echo pytest', 'cargo build', 'make test', 'ls tests']) expect([c, isTestRun(c)]).toEqual([c, false])
+})
+
+test('chained command: the last segment counts only when it is the one test runner', () => {
+  expect(isTestRun('cd x && npm test')).toBe(true)
+  expect(isTestRun('cd x; pytest -q')).toBe(true)
+  expect(isTestRun('cd x && npm test | tee out.log')).toBe(true)
+  expect(isTestRun('npm test && pytest')).toBe(false)
+  expect(isTestRun('npm test && echo done')).toBe(false)
+  expect(isTestRun('npm test || npm test')).toBe(false)
+})
+
+// 100 tail lines of 20 chars, so the tail alone stays small.
+const tail100 = lines(1999, 90_000).split('\n').slice(0, 100).join('\n')
+test('test output of 8,192 chars stays, 8,193 is cut', () => {
+  expect(TEST_OVER).toBe(8192)
+  const a = lines(8192)
+  expect(cutTestOutput(a, PATH)).toEqual({ text: a, cut: false, originalChars: 8192, keptChars: 8192 })
+  expect(cutTestOutput(lines(8193), PATH).cut).toBe(true)
+})
+
+test('test output keeps failure lines before the tail, the last 100 lines, and a note', () => {
+  const text = lines(6000) + 'FAIL tests/a.test.ts\n' + lines(6000, 500) + '  AssertionError: x\n' + tail100
+  const all = text.split('\n')
+  const c = cutTestOutput(text, PATH)
+  expect(c.cut).toBe(true)
+  const note = `[company: ${all.length - 100 - 2} lines cut. Full output: ${PATH}]\n`
+  expect(c.text).toBe(note + 'FAIL tests/a.test.ts\n  AssertionError: x\n' + all.slice(-100).join('\n'))
+  expect(c).toMatchObject({ originalChars: text.length, keptChars: c.text.length })
+})
+
+test('at most 200 matching lines are kept, in order', () => {
+  const text = Array.from({ length: 400 }, (_, i) => `error ${i}`).join('\n') + '\n' + lines(9000)
+  const c = cutTestOutput(text, PATH)
+  const kept = c.text.split('\n').filter((l) => l.startsWith('error '))
+  expect(kept).toHaveLength(200)
+  expect(kept[0]).toBe('error 0')
+  expect(kept[199]).toBe('error 199')
+  // Without a path the note says so.
+  expect(cutTestOutput(text, undefined).text).toContain('Full output: not saved]')
+})
+
+test('a surrogate pair stays whole in a windowed failure line', () => {
+  const pair = '\u{1F600}'
+  const text = pair.repeat(400) + ' fatal: disk ' + pair.repeat(400) + '\n' + lines(9000)
+  expect(LONE.test(cutTestOutput(text, PATH).text)).toBe(false)
 })

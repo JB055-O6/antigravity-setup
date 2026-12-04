@@ -205,3 +205,41 @@ test('a cut that would not shorten the output writes no file', async ($, on) => 
   expect((await bash($)).stdout).toBe(stdout)
   expect(writes).toEqual([])
 })
+
+async function run($: any, command: string): Promise<{ stdout: string } & Record<string, unknown>> {
+  const r = await $.tool.call({ tool: 'Bash', command })
+  return r.result
+}
+
+test('test mode: a runner with 9 KB output keeps failures and the last 100 lines, and saves the whole', async ($, on) => {
+  quiet(on)
+  const ledger = state(on)
+  const stdout = lines(3000) + 'FAIL src/a.test.ts\n' + lines(6000, 400) + lines(2000, 90_000)
+  const writes = engine(on, stdout)
+  const got = await run($, 'cd app && npm test')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]!.text).toBe(stdout)
+  expect(got.stdout).toMatch(/^\[company: \d+ lines cut\. Full output: \/sp\/company-out\/[\w-]+\.txt\]\nFAIL src\/a\.test\.ts\n/)
+  expect(got.stdout.endsWith(stdout.split('\n').slice(-100).join('\n'))).toBe(true)
+  expect(got.stdout.length).toBeLessThan(3000)
+  expect(got.interrupted).toBe(false)
+  await $.session.end({ ...END })
+  expect(ledger().bashcap).toEqual({ added: 0, saved: estimateTokens(stdout.length - got.stdout.length), acted: 1 })
+})
+
+test('test mode: 8,192 chars pass unchanged; a non-runner of 9 KB is not cut', async ($, on) => {
+  quiet(on)
+  const small = lines(8192)
+  const writes = engine(on, small)
+  expect((await run($, 'pytest')).stdout).toBe(small)
+  expect(writes).toEqual([])
+})
+
+test('test mode: two runners in a chain leave a 9 KB output to the normal cap (unchanged)', async ($, on) => {
+  quiet(on)
+  const out = lines(9000)
+  const writes = engine(on, out)
+  expect((await run($, 'npm test && pytest')).stdout).toBe(out)
+  expect((await run($, 'make test')).stdout).toBe(out)
+  expect(writes).toEqual([])
+})

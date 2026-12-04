@@ -10,7 +10,7 @@ const COMPACT = { trigger: 'manual' as const, messages: KEPT }
 function engine(on: On) {
   mock.store(on)
   on('ui.status', () => ({ value: undefined }))
-  const fill: { window: number; percent?: number } = { window: 200000 }
+  const fill: { window: number; percent?: number; tokens?: number } = { window: 200000 }
   on('session.usage', () => ({ value: { startedAt: 0, context: { ...fill }, rateLimits: [] } }) as never)
   on('turn.complete', {}, (_, e) => ({ text: e.answer }))
   on('session.compact', {}, () => ({ messages: KEPT }))
@@ -95,4 +95,57 @@ test('nudge: a main compaction re-arms, a subagent or precompute one does not; e
   await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } })
   const ledger = held.ledger!.value as { value: Record<string, unknown> }
   expect(ledger.value.nudge).toEqual({ added: 0, saved: 0, acted: 2 })
+})
+
+// Idle nudge: a prompt over 60 minutes after the previous one, with a context over 100,000 tokens.
+const BREAK = 'Long break: write a short hand-off, then /clear. The next request re-writes the whole cache.'
+const MIN = 60_000
+
+function idle(on: On, tokens: number | undefined) {
+  const { fill, toasts } = engine(on)
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('prompt.submit', {}, (_, e) => ({ text: e.text }))
+  const set = (t: number | undefined) => {
+    ;(fill as { tokens?: number }).tokens = t
+  }
+  set(tokens)
+  return { clock, toasts, set }
+}
+const submit = ($: any) => $.prompt.submit({ text: 'hi' })
+
+test('idle nudge: 59 minutes gives no toast', async ($, on) => {
+  const { clock, toasts } = idle(on, 120_000)
+  await submit($)
+  await clock.advance(59 * MIN)
+  expect(await submit($)).toMatchObject({ text: 'hi' })
+  expect(toasts).toEqual([])
+})
+
+test('idle nudge: 61 minutes with 120k gives one toast, and the prompt goes through', async ($, on) => {
+  const { clock, toasts } = idle(on, 120_000)
+  await submit($)
+  await clock.advance(61 * MIN)
+  expect(await submit($)).toMatchObject({ text: 'hi' })
+  expect(toasts).toEqual([BREAK])
+})
+
+test('idle nudge: 61 minutes with 90k, or an unknown size, gives none', async ($, on) => {
+  const { clock, toasts, set } = idle(on, 90_000)
+  await submit($)
+  await clock.advance(61 * MIN)
+  await submit($)
+  set(undefined)
+  await clock.advance(61 * MIN)
+  await submit($)
+  expect(toasts).toEqual([])
+})
+
+test('idle nudge: two prompts after one gap give one toast; the first prompt never toasts', async ($, on) => {
+  const { clock, toasts } = idle(on, 150_000)
+  await submit($)
+  expect(toasts).toEqual([])
+  await clock.advance(90 * MIN)
+  await submit($)
+  await submit($)
+  expect(toasts).toEqual([BREAK])
 })

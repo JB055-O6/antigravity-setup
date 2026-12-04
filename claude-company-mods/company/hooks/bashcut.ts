@@ -33,6 +33,53 @@ export function cutOutput(
   return out.length < text.length ? { text: out, cut: true, originalChars: text.length, keptChars: out.length } : whole
 }
 
+// Test/log mode: a test runner's output over TEST_OVER chars keeps the last TEST_TAIL lines and up to
+// TEST_KEEP earlier lines that look like a failure (the first ones, in order).
+export const TEST_OVER = 8192
+const TEST_TAIL = 100
+const TEST_KEEP = 200
+const TEST_LINE = /fail|error|exception|traceback|fatal|assert/i
+const RUNNER = /^(?:(?:npm|pnpm|yarn)\s+(?:run\s+)?test|pytest|python3?\s+-m\s+pytest|go\s+test|cargo\s+test|(?:\S*\/)?phpunit|(?:\S*\/)?artisan\s+test)(?:\s|$)/
+
+// A command that runs a test runner. A chain (`&&`, `||`, `;`) counts only when its last segment
+// is the chain's one runner. shortcut: splits on operators even inside quotes, fine for a guess.
+export function isTestRun(command: string): boolean {
+  const segs = command.split(/&&|\|\||;|\n/).map(runnerOf)
+  return segs.filter(Boolean).length === 1 && segs[segs.length - 1] === true
+}
+
+// True when the segment, after `env VAR=x`, `npx`, `uv run` and `php`, starts with a runner.
+function runnerOf(seg: string): boolean {
+  const w = seg.trim().split(/\s+/)
+  for (;;) {
+    const a = w[0] ?? ''
+    if (a === 'env' || a === 'npx' || a === 'php' || /^\w+=/.test(a)) w.shift()
+    else if (a === 'uv' && w[1] === 'run') w.splice(0, 2)
+    else break
+  }
+  return RUNNER.test(w.join(' '))
+}
+
+// Over TEST_OVER chars: a note, the failure lines from before the tail, then the last 100 lines.
+// Unchanged when that would not make the text shorter.
+export function cutTestOutput(
+  text: string,
+  path: string | undefined,
+): { text: string; cut: boolean; originalChars: number; keptChars: number } {
+  const whole = { text, cut: false, originalChars: text.length, keptChars: text.length }
+  if (text.length <= TEST_OVER) return whole
+  const lines = text.split('\n')
+  const early = lines.slice(0, Math.max(0, lines.length - TEST_TAIL))
+  const kept: string[] = []
+  for (const l of early) {
+    const m = TEST_LINE.exec(l)
+    if (m && kept.length < TEST_KEEP) kept.push(windowOf(l, m.index))
+  }
+  const note = `[company: ${early.length - kept.length} lines cut. Full output: ${path ?? 'not saved'}]\n`
+  const out = note + kept.map((l) => `${l}\n`).join('') + lines.slice(early.length).join('\n')
+  return out.length < text.length ? { text: out, cut: true, originalChars: text.length, keptChars: out.length } : whole
+}
+
 // The dashboard card's sentence (Task 16 draws it).
 export function capCard(keptChars: number, originalChars: number, path?: string): string {
   const where = path ? `The full output is in ${path}.` : 'The full output is not in a file.'

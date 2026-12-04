@@ -6,17 +6,28 @@ import { ready, save } from '../persist'
 
 type Complete = Hook<'turn.complete'>
 type Compact = Hook<'session.compact'>
+type Submit = Hook<'prompt.submit'>
 
 const AT = 60
 const REARM = 50
 // Sessions that got the toast for this crossing; a fill under REARM or a compaction clears it.
 const nudged = new WeakSet<Shared>()
+const IDLE_MS = 60 * 60_000
+const IDLE_TOKENS = 100_000
+// When each session's previous prompt came, in clock ms; a gap shows its toast once because the clock moves on at every prompt.
+const lastPrompt = new WeakMap<Shared, number>()
 
 export function registerNudge(on: On, ctx: Ctx): void {
   on('turn.complete', {}, async ($, e, next) => {
     await ready($, ctx.shared)
     if (!isOn(ctx)) return next(e)
     try { const r = await nudgeComplete($, e, beneath(next), ctx); ok(ctx); return r } catch (err) { fail(ctx, err); throw err }
+  })
+  // After `next`, so the prompt is never held; the toast is best-effort.
+  on('prompt.submit', {}, async ($, e, next) => {
+    await ready($, ctx.shared)
+    if (!isOn(ctx)) return next(e)
+    try { const r = await nudgeSubmit($, e, beneath(next), ctx); ok(ctx); return r } catch (err) { fail(ctx, err); throw err }
   })
   on('session.compact', async ($, e, next) => {
     await ready($, ctx.shared)
@@ -44,6 +55,34 @@ async function nudgeComplete($: EngineInterface, e: Parameters<Complete>[1], nex
     nudged.add(st)
     try {
       $.ui.toast(`Context is ${percent} % full. Type /compact to make it smaller.`)
+    } catch {
+      // A toast failing changes nothing.
+    }
+    acted(ctx)
+    void save($, st)
+  }
+  return r
+}
+
+async function nudgeSubmit($: EngineInterface, e: Parameters<Submit>[1], next: Parameters<Submit>[2], ctx: Ctx) {
+  const r = await next(e)
+  // A prompt the person does not see as typed does not move the clock.
+  if (e.isMeta) return r
+  const st = ctx.shared
+  let tokens: number | undefined
+  let now: number
+  try {
+    now = Number(await $.clock.now())
+    const c = (await $.session.usage()).context
+    if (typeof c?.tokens === 'number') tokens = c.tokens
+  } catch {
+    return r
+  }
+  const was = lastPrompt.get(st)
+  lastPrompt.set(st, now)
+  if (was !== undefined && now - was > IDLE_MS && (tokens ?? 0) > IDLE_TOKENS) {
+    try {
+      $.ui.toast('Long break: write a short hand-off, then /clear. The next request re-writes the whole cache.')
     } catch {
       // A toast failing changes nothing.
     }

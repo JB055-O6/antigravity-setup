@@ -70,6 +70,15 @@
 - **Task 18** adds setup G = setup C with `COMPANY_OFF=leader` (cost of the leader texts); writes `verdict` per behaviour module into `modules/index.ts`. rtk stays `full` by default (client); if the data show `full` loses, report to the client instead of switching.
 - Leader review focus: (1) the leader off or broken → plugin copies are never dropped; (2) a plugin update changes its header → no drop, never a lost rule; (3) a hot reload mid-session → texts built at first compose, same bytes; (4) fork, teammate, resume and workflow agents → no block and no drop; (5) a saver skill typed with arguments → arguments kept.
 
+## Re-aim amendments (leader spec §13, client 2026-12-04) — these override everything above and below
+
+- **Task 14** round 5: finish from `claude-company-mods/wip/t14-round5-partial.patch` (root-anchored not-found prefix, bare Ubuntu line); delete the patch file in the same commit.
+- **Task 14c** (new, after 14): setup also writes `model: "sonnet"`, `env.CLAUDE_CODE_DISABLE_FAST_MODE = "1"`, `env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES = "0"`, `idleCompaction: false` — each only when absent, recorded, undone exactly; first confirm each name in the official settings / env-var docs (drop any name not documented and say so); the QUESTION names the new changes (sentences ≤ 20 words). Router: review, architecture and research subagents at Opus `high` (was `max` / `xhigh`). Tests per setting and per router row.
+- **Task 15b** changes: the subagent block uses `COMPACT` saver texts (target ≈ 2,000 chars, cap 8,000); `GOAL_LINE` gains "Work at medium effort. After a failed test or build, retry the step at high effort." (≤ 200 chars total still holds, or raise its cap to 240 and say so); rtk default mode is OFF (the module stays; the pane's Turn on enables it).
+- **Task 15e** (new, after 15d): bashcap test/log mode — a Bash command whose first word (after `env`/`npx`/`uv run`/`php`) is a test runner (`npm test`, `pnpm test`, `yarn test`, `pytest`, `go test`, `cargo test`, `phpunit`, `artisan test`) and whose output is over 8 KB keeps the last 100 lines plus every line matching `/fail|error|exception|traceback|fatal|assert/i` (cap 200 such lines); full output saved as bashcap does today. Idle nudge in the nudge module: a prompt more than 60 min after the previous one with context over 100,000 tokens shows one toast "Long break: write a short hand-off, then /clear. The next request re-writes the whole cache." Tests for both.
+- **Task 18**: A/B per lever (leader texts; caveman, ADHD, ponytail rules; rtk on vs off; graph on vs off; bashcap test mode), judged by billed usage; a lever that loses goes off by default and is reported to the client.
+- **Crew**: implementers on Sonnet, reviewers on Opus.
+
 ## Phase A: safety net and fair measurement
 
 ### Task 0: Workspace and the CHECK script

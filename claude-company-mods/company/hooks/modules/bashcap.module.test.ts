@@ -34,7 +34,7 @@ function engine(on: On, stdout: string, o: { sp?: string | null; writeFails?: bo
     return { value: undefined }
   })
   if (o.error) on('tool.call', { tool: 'Bash' }, () => ({ isError: true, result: stdout, text: stdout }) as never)
-  else on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: o.saved === undefined ? stdout : stdout.slice(0, 2000), stderr: '', interrupted: false, ...o.rec } }) as never)
+  else on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: o.saved === undefined ? stdout : stdout.slice(0, 2000), stderr: '', interrupted: false, ...o.rec }, ...(o.saved === undefined ? {} : { text: `<persisted-output>\n${stdout.slice(0, 2300)}` }) }) as never)
   // An engine-saved output: the file holds `stdout`.
   if (o.saved !== undefined) {
     on('fs.stat', () => ({ value: { size: o.size ?? stdout.length } }) as never)
@@ -253,14 +253,16 @@ test('test mode: two runners in a chain leave a 9 KB output to the normal cap (u
   expect(writes).toEqual([])
 })
 
-test('test mode: a failing run (isError) is cut, and stays an error', async ($, on) => {
+test('test mode: a failing run (isError) is cut and goes out as a deny the model reads as an error', async ($, on) => {
   quiet(on)
-  const stdout = lines(3000) + '\nFAIL src/a.test.ts\n' + lines(6000, 400) + lines(2000, 90_000)
+  const stdout = 'Exit code 1\n' + lines(3000) + '\nFAIL src/a.test.ts\n' + lines(6000, 400) + lines(2000, 90_000)
   const writes = engine(on, stdout, { error: true })
   const r = await $.tool.call({ tool: 'Bash', command: 'pytest' })
-  expect(r.isError).toBe(true)
-  expect(r.text).toMatch(/^\[company: \d+ lines cut\. Full output: \/sp\/company-out\/[\w-]+\.txt\]\nFAIL src\/a\.test\.ts\n/)
-  expect((r.text ?? '').length).toBeLessThan(3000)
+  // The real engine takes no new text on an errored result (live: result must be Bash's record, and
+  // core sets isError itself), so the answer is a deny: no `result`, no `isError` of ours.
+  expect(r.result).toBeUndefined()
+  expect(r.deny).toMatch(/^Exit code 1\n\[company: \d+ lines cut\. Full output: \/sp\/company-out\/[\w-]+\.txt\]\nFAIL src\/a\.test\.ts\n/)
+  expect((r.deny ?? '').length).toBeLessThan(3000)
   expect(writes[0]!.text).toBe(stdout)
 })
 
@@ -277,13 +279,19 @@ test('test mode: output the engine saved (over 30,000 chars) is read back and cu
   const ledger = state(on)
   const stdout = lines(20_000) + '\nFAIL src/a.test.ts\n' + lines(20_000, 2000) + lines(2000, 90_000)
   const saved = '/p/tool-results/x.txt'
-  const writes = engine(on, stdout, { saved, rec: { persistedOutputPath: saved, persistedOutputSize: stdout.length } })
+  const writes = engine(on, stdout, { saved, rec: { persistedOutputPath: saved, persistedOutputSize: stdout.length, stdoutHoldsOutputEnd: true } })
   const got = await run($, 'cd app && npm test')
   expect(writes).toEqual([])
   expect(got.stdout).toMatch(new RegExp(`^\\[company: \\d+ lines cut\\. Full output: ${saved}\\]\\nFAIL src/a\\.test\\.ts\\n`))
   expect(got.stdout.endsWith(stdout.split('\n').slice(-100).join('\n'))).toBe(true)
+  // The real shape: the engine's saved-output fields are gone, or its mapper would draw the preview again.
+  expect(Object.keys(got)).not.toContain('persistedOutputPath')
+  expect(Object.keys(got)).not.toContain('persistedOutputSize')
+  expect(Object.keys(got)).not.toContain('stdoutHoldsOutputEnd')
+  expect(got).toMatchObject({ stderr: '', interrupted: false })
   await $.session.end({ ...END })
-  expect(ledger().bashcap!.acted).toBe(1)
+  // The model read the 2,300-char preview, so the ledger counts against that, not the 40 KB saved file.
+  expect(ledger().bashcap).toEqual({ added: 0, saved: estimateTokens(2319 - got.stdout.length), acted: 1 })
 })
 
 test('test mode: a saved output over 2 MB stays as the engine gave it; a non-runner is never read', async ($, on) => {
@@ -323,7 +331,10 @@ test('test mode with economy: 7,000 chars is over the lower threshold', async ($
 test('test mode: when the test cut cannot shrink the text, the normal cut runs', async ($, on) => {
   quiet(on)
   engine(on, 'a'.repeat(13_000))
-  expect((await run($, 'pytest')).stdout).toContain('[company: 3 KB cut.')
+  const got = (await run($, 'pytest')).stdout
+  // One huge line: the test cut windows it to its end and holds the cap.
+  expect(got.length).toBeLessThanOrEqual(12_000)
+  expect(got).toContain('[company: ')
 })
 
 test('test mode: a failed write says not saved', async ($, on) => {

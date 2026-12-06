@@ -210,3 +210,21 @@ test('a final newline is not a line: the tail holds 100 real lines', () => {
   expect(c.text.split('\n').filter((l) => l.startsWith('line '))).toHaveLength(100)
   expect(c.text.endsWith('line 999 ok\n')).toBe(true)
 })
+
+test('docker and sail: only the launched command counts, not a word that names a runner', () => {
+  for (const c of ['docker compose exec app composer require --dev pestphp/pest', 'sail npm i -D jest', 'docker logs app | grep pytest', 'docker compose exec app ls vendor/bin/phpunit', 'sail composer require --dev pestphp/pest'])
+    expect([c, isTestRun(c)]).toEqual([c, false])
+  for (const c of ['docker compose exec -w /app app pytest', 'docker exec -e A=1 web php artisan test', 'docker run --rm img npm test', 'sail pest']) expect([c, isTestRun(c)]).toEqual([c, true])
+})
+
+test('an echo with a command substitution is not a trivial tail', () => {
+  expect(isTestRun('pytest; echo "$(cat big.log)"')).toBe(false)
+  expect(isTestRun('pytest; echo `cat big.log`')).toBe(false)
+  expect(isTestRun('pytest; echo done')).toBe(true)
+})
+
+test('one huge last line is windowed to the cap', () => {
+  const c = cutTestOutput(`ok\n${'x'.repeat(30_000)}`, PATH)
+  expect(c.cut).toBe(true)
+  expect(c.keptChars).toBeLessThanOrEqual(BASH_CAP.over)
+})

@@ -44,7 +44,9 @@ const RUNNER = new RegExp(
     '|(?:\\S*/)?(?:phpunit|pest)|(?:\\S*/)?artisan\\s+test|(?:\\S*/)?sail\\s+test|jest|vitest(?:\\s+run)?)(?:\\s|$)',
 )
 // A segment after the runner that cannot change what the person wants from the output.
-const TRIVIAL = /^(?:echo\b.*|true|:|exit(?:\s+\d+)?)$/
+// An echo with a command substitution can print anything, so it is not trivial.
+const TRIVIAL = /^(?:echo\b(?!.*(?:\$\(|`)).*|true|:|exit(?:\s+\d+)?)$/
+const ARG_FLAGS = new Set(['-w', '--workdir', '-u', '--user', '-e', '--env', '--name', '-v', '--volume', '--entrypoint'])
 const WRAPPER = /^(?:docker|docker-compose|sail|(?:\S*\/)?sail)$/
 
 // A command that runs a test runner. A chain (`&&`, `||`, `;`) counts only when it holds one runner
@@ -58,11 +60,19 @@ export function isTestRun(command: string): boolean {
 }
 
 // True when the segment, after `time`, `timeout N`, `env VAR=x`, `npx`, `uv run` and `php [-d x]`,
-// starts with a runner. After docker or sail, a runner at any later word counts.
+// starts with a runner. Behind docker or sail, the runner must be the launched command: the word
+// after the service of `exec` or `run`, or sail's own first word. A pipe ends the command.
 function runnerOf(seg: string): boolean {
   const w = seg.trim().split(/\s+/)
-  if (WRAPPER.test(w[0] ?? '')) return direct([...w]) || w.some((_, i) => i > 0 && direct(w.slice(i)))
-  return direct(w)
+  const pipe = w.indexOf('|')
+  if (pipe >= 0) w.length = pipe
+  if (!WRAPPER.test(w[0] ?? '')) return direct(w)
+  if (/(?:^|\/)sail$/.test(w[0]!)) return direct([...w]) || direct(w.slice(1))
+  const v = w.findIndex((x) => x === 'exec' || x === 'run')
+  if (v < 0) return false
+  let i = v + 1
+  while (i < w.length && w[i]!.startsWith('-')) i += ARG_FLAGS.has(w[i]!) ? 2 : 1
+  return direct(w.slice(i + 1))
 }
 
 function direct(w: string[]): boolean {
@@ -96,6 +106,11 @@ export function cutTestOutput(
   // Tail first; if it alone is over the room, the oldest tail lines go.
   let tailChars = tail.reduce((n, l) => n + l.length + 1, 0)
   while (tail.length > 1 && tailChars > room) tailChars -= tail.shift()!.length + 1
+  // One huge last line: its end, windowed like a failure line.
+  if (tailChars > room) {
+    tail[0] = windowOf(tail[0]!, tail[0]!.length)
+    tailChars = tail[0].length + 1
+  }
   const matches: string[] = []
   for (const l of early) {
     const m = TEST_LINE.exec(l)

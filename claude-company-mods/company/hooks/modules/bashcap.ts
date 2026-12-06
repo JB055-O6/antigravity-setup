@@ -33,8 +33,8 @@ export function registerBashcap(on: On, ctx: Ctx): void {
 // After `next`: an output over the threshold is cut, then saved whole. Left alone: an image, and
 // (for any command but a test runner) an errored result, which the engine cuts near 10 KB itself, and
 // output over 30,000 chars, which the engine saved and shows as a preview. A test runner is cut in
-// all three cases, so a failing run keeps its failures: an error keeps isError, and a saved output
-// is read back (up to SAVED_MAX) and cut with the engine's path.
+// all three cases, so a failing run keeps its failures: an error goes out as a deny (the model reads it
+// as an error), and a saved output is read back (up to SAVED_MAX) and cut with the engine's path.
 async function bashcapCall($: EngineInterface, e: Parameters<Bash>[1], next: Parameters<Bash>[2], ctx: Ctx) {
   const r = await next(e)
   if (r.deny !== undefined) return r
@@ -51,7 +51,8 @@ async function bashcapCall($: EngineInterface, e: Parameters<Bash>[1], next: Par
     seen = text?.length ?? 0
   } else {
     if (typeof rec?.stdout !== 'string' || rec.isImage) return r
-    seen = rec.stdout.length
+    // The model read r.text: for a saved output, the engine's short preview.
+    seen = typeof r.text === 'string' ? r.text.length : rec.stdout.length
     if (rec.persistedOutputPath === undefined) text = rec.stdout
     else if (!test) return r
     else {
@@ -86,8 +87,14 @@ async function bashcapCall($: EngineInterface, e: Parameters<Bash>[1], next: Par
     // Counting is best-effort.
   }
   // A new answer without core's `ref`: core maps this record for the model as the tool's result.
-  if (r.isError) return { isError: true as const, result: c.text, text: c.text, context: r.context }
-  return { result: { ...rec, stdout: c.text }, context: r.context }
+  // The engine takes no new text on an errored result (core sets isError and text, and checks `result`
+  // against Bash's record). A deny reaches the model as an error result: proved live (live15e.sh).
+  // The engine's first line, `Exit code N`, goes first again.
+  if (r.isError) return { deny: `${/^Exit code \d+\n/.exec(whole)?.[0] ?? ''}${c.text}`.trimEnd() }
+  // The engine's saved-output fields go, or its mapper shows the short preview again.
+  const plain: Record<string, unknown> = { ...rec, stdout: c.text }
+  for (const k of ['persistedOutputPath', 'persistedOutputSize', 'stdoutHoldsOutputEnd']) delete plain[k]
+  return { result: plain as typeof rec, context: r.context }
 }
 
 // A saved output's text, or undefined when it is over SAVED_MAX or unreadable (the engine's answer stays).

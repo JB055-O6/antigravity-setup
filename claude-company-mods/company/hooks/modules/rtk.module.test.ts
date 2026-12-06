@@ -675,3 +675,16 @@ test('a mode that is on gives the leader one short rtk line; the default gives n
   expect(line).toBeDefined()
   expect(line!.length).toBeLessThanOrEqual(320)
 })
+
+for (const [env, want] of [[{ COMPANY_RTK_MODE: '' }, { on: false, why: 'mode off' }], [{ COMPANY_RTK_MODE: 'light' }, { on: true, why: 'on' }]] as const) {
+  test(`after start the shown rtk state follows the mode (${env.COMPANY_RTK_MODE || 'default'})`, async ($, on) => {
+    quiet(on, env)
+    rtk(on)
+    perms(on)
+    const read = state(on)
+    await $.session.start({ ...START })
+    await $.session.end({ sessionId: 's1' } as never)
+    const d = (read('panel')?.directives ?? []).find((x: { name: string }) => x.name === 'rtk')
+    expect(d).toMatchObject(want)
+  })
+}

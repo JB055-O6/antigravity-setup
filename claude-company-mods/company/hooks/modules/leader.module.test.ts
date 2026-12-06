@@ -5,6 +5,7 @@ import { createShared, type Ctx } from '../core'
 import { GOAL_LINE, MAIN_CAP, SUB_CAP, leaderLine, subagentBlock } from '../leader'
 import { SKILL_MD } from '../fixtures/skills'
 import { BUNDLED, ponytailUltra } from '../savers'
+import { ADHD_SESSION_START, PONYTAIL_SESSION_START } from '../fixtures/attachments'
 import { MODULE_META } from '.'
 import { addBlock, built, buildTexts, noteRoot, type Store } from './leader'
 
@@ -101,14 +102,14 @@ test('spawn: the block goes in once; a prompt that has it gets none; the router 
 })
 
 test('spawn before any compose builds the texts first; the compose then gives the same bytes', async ($, on) => {
-  quiet(on)
+  const held = quiet(on)
   const seen = spawns(on)
   await $.agent.spawn({ ...SPAWN })
   expect(seen[0]!.prompt).toContain(GOAL_LINE)
   expect(seen[0]!.prompt.endsWith(subagentBlock(BUNDLED, {}))).toBe(true)
   const text = (await $.prompt.compose(COMPOSE)).sections[1]!.text
+  expect(text).toBe((held.leader!.value as { value: { main: string } }).value.main)
   expect(text.startsWith(GOAL_LINE)).toBe(true)
-  expect(text.length).toBeGreaterThan(MAIN_CAP / 2)
 })
 
 test('spawn: a fork, teammate, resume or workflow agent gets no block', async ($, on) => {
@@ -208,4 +209,80 @@ test('built: a plugin file that changes mid-session, and a reload, give the stor
   const raced = memoryStore()
   await raced.put({ ...one, main: 'FIRST' })
   expect((await built(eng, mk(), { caveman: root }, raced)).main).toBe('FIRST')
+})
+
+// Dedupe and the saver skills. The engine beneath hands the text back as it got it.
+const HOOK = { kind: 'hook', event: 'SessionStart' } as const
+const MAP = 'Codebase map (what already exists; reuse it, read a file only when you need its details):\nhooks/ - a'
+function engineText(on: On) {
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  on('skill.prompt', (_, e) => ({ text: e.text }))
+}
+const att = (text: string, extra: Record<string, unknown> = {}) => ({ type: 'hook_success', text, origin: HOOK, ...extra }) as never
+const skill = (name: string, text: string) => ({ skill: name, text, frontmatter: {}, source: 'plugin' }) as never
+
+test('attachment: main rules dropped once the section is composed; the map stays; the ledger counts saved', async ($, on) => {
+  const held = quiet(on)
+  engineText(on)
+  await $.prompt.compose(COMPOSE)
+  expect((await $.prompt.attachment(att(PONYTAIL_SESSION_START))).text).toBeNull()
+  expect((await $.prompt.attachment(att(ADHD_SESSION_START))).text).toBeNull()
+  const keep = (await $.prompt.attachment(att(`${PONYTAIL_SESSION_START}\n\n${MAP}`))).text
+  expect(keep).toBe(`SessionStart:startup hook success: ${MAP}`)
+  await $.session.end({ ...END })
+  expect(ledger(held).leader!.saved).toBeGreaterThan(1500)
+})
+
+test('attachment: SessionStart texts come before the first compose; the leader builds its texts then, and the compose gives the same bytes', async ($, on) => {
+  const held = quiet(on)
+  engineText(on)
+  expect((await $.prompt.attachment(att(PONYTAIL_SESSION_START))).text).toBeNull()
+  const text = (await $.prompt.compose(COMPOSE)).sections[1]!.text
+  expect(text).toBe((held.leader!.value as { value: { main: string } }).value.main)
+})
+
+test('attachment: engine origin and unknown header pass through', async ($, on) => {
+  quiet(on)
+  engineText(on)
+  await $.prompt.compose(COMPOSE)
+  const engine = { type: 'hook_success', text: PONYTAIL_SESSION_START, origin: { kind: 'engine' } } as never
+  expect((await $.prompt.attachment(engine)).text).toBe(PONYTAIL_SESSION_START)
+  const odd = 'SessionStart:startup hook success: OTHER MODE\n\nrules'
+  expect((await $.prompt.attachment(att(odd))).text).toBe(odd)
+})
+
+test('attachment: a subagent loses the rules only when its id got the block', async ($, on) => {
+  quiet(on)
+  spawns(on)
+  engineText(on)
+  await $.prompt.compose(COMPOSE)
+  await $.agent.spawn({ ...SPAWN })
+  const sub = `SubagentStart hook additional context: ${PONYTAIL_SESSION_START.split('hook success: ')[1]}`
+  expect((await $.prompt.attachment(att(sub, { agentId: 'a1' }))).text).toBeNull()
+  expect((await $.prompt.attachment(att(sub, { agentId: 'zz' }))).text).toBe(sub)
+})
+
+test('attachment: the leader off, the rules stay', async ($, on) => {
+  quiet(on, {}, 'graph,rtk,leader')
+  engineText(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.prompt.compose(COMPOSE)
+  expect((await $.prompt.attachment(att(PONYTAIL_SESSION_START))).text).toBe(PONYTAIL_SESSION_START)
+})
+
+test('attachment: COMPANY_OFF=leader before the session start hook ran: the rules stay', async ($, on) => {
+  quiet(on, {}, 'graph,rtk,leader')
+  engineText(on)
+  expect((await $.prompt.attachment(att(PONYTAIL_SESSION_START))).text).toBe(PONYTAIL_SESSION_START)
+})
+
+test('skill: a saver skill gives the already-active line; the typed arguments stay; others pass', async ($, on) => {
+  quiet(on)
+  engineText(on)
+  expect((await $.skill.prompt(skill('ponytail', 'BODY'))).text).toBe('BODY')
+  await $.prompt.compose(COMPOSE)
+  expect((await $.skill.prompt(skill('ponytail', 'BODY\n\nARGUMENTS: lite'))).text).toBe('ponytail is already active (company leader).\n\nARGUMENTS: lite')
+  expect((await $.skill.prompt(skill('i-have-adhd', 'BODY'))).text).toBe('i-have-adhd is already active (company leader).')
+  expect((await $.skill.prompt(skill('caveman', 'BODY'))).text).toBe('caveman is already active (company leader).')
+  expect((await $.skill.prompt(skill('commit', 'BODY'))).text).toBe('BODY')
 })

@@ -13,7 +13,7 @@ export function directiveState(s: Pick<Shared, 'health' | 'leader' | 'rtkMode'>)
     return { name, on: h.on, why: h.on ? 'on' : (h.off ?? 'off') }
   }
   const rtk = tool('rtk', 'rtk')
-  const rtkOff = rtk.on && s.rtkMode === 'off'
+  const rtkOff = rtk.on && (s.rtkMode ?? 'off') === 'off'
   return [...DIRECTIVE_PLUGINS.map(saver), rtkOff ? { name: 'rtk', on: false, why: 'mode off' } : rtk, tool('graphify', 'graph')]
 }
 

@@ -4,13 +4,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Hook, MatchedHook, On } from 'claude-code'
 import type { StoredLeader } from '../../types'
-import { acted, added, beneath, fail, isOn, noteOf, ok, type Ctx } from '../core'
+import { acted, added, beneath, envOff, fail, isOn, noteOf, ok, saved, type Ctx } from '../core'
+import { dedupeText } from '../dedupe'
 import { GOAL_LINE, MAIN_CAP, SUB_CAP, mainSection, subagentBlock } from '../leader'
 import { ready, save } from '../persist'
 import { loadSavers } from '../savers'
 
 type Compose = Hook<'prompt.compose'>
 type Spawn = MatchedHook<'agent.spawn', {}>
+type Attach = MatchedHook<'prompt.attachment', {}>
+type SkillText = MatchedHook<'skill.prompt', {}>
 const ID = 'company:leader'
 const SAVERS: readonly string[] = ['caveman', 'headroom', 'ponytail', 'i-have-adhd']
 
@@ -38,6 +41,8 @@ export function registerLeader(on: On, ctx: Ctx): void {
     if (!isOn(ctx)) return next(e)
     try { const r = await leaderCompose($, e, beneath(next), ctx, roots); ok(ctx); return r } catch (err) { fail(ctx, err); throw err }
   })
+  on('prompt.attachment', {}, ($, e, next) => (isOn(ctx) ? attachment($, e, next, ctx, roots) : next(e)))
+  on('skill.prompt', {}, (_, e, next) => (isOn(ctx) ? skillText(e, next, ctx) : next(e)))
   // The block goes in beneath the router (register.tsx calls this where diet's block used to go): the
   // router classifies the prompt as typed, and the block's words never move a task to another model.
   rosters.set(ctx, roots)
@@ -125,4 +130,42 @@ export async function addBlock(e: Parameters<Spawn>[1], next: Parameters<Spawn>[
     // Bookkeeping must never disturb the spawn.
   }
   return result
+}
+
+// A saver plugin's own hook text repeats the leader's copy: cut its rules. Only a settings hook's text. In the
+// main loop the SessionStart texts come before the first compose, so the leader's texts are built (or read) now;
+// they are the same bytes the compose adds. A subagent loses them only when its id got the block. Any doubt
+// passes the engine's text through (a lost rule is worse than a duplicate).
+async function attachment($: EngineInterface, e: Parameters<Attach>[1], next: Parameters<Attach>[2], ctx: Ctx, roots: Record<string, string>) {
+  const r = await next(e)
+  try {
+    if (e.origin.kind !== 'hook' || typeof e.text !== 'string' || r.text !== e.text) return r
+    const d = dedupeText(e.text)
+    if (d.dropped.length === 0) return r
+    // The SessionStart texts can come before this session's start hook has read COMPANY_OFF: read it here.
+    await ready($, ctx.shared)
+    if (!isOn(ctx) || envOff(await $.env.get('COMPANY_OFF')).includes('leader')) return r
+    if (e.agentId === undefined ? !(await built($, ctx, roots, leaderStore($))).built : !ctx.shared.leader.agents.has(e.agentId)) return r
+    saved(ctx, Math.ceil((e.text.length - (d.text?.length ?? 0)) / 4))
+    acted(ctx)
+    return { text: d.text }
+  } catch {
+    return r
+  }
+}
+
+const SKILLS = ['caveman', 'headroom', 'ponytail', 'i-have-adhd']
+
+// A saver skill typed or called: the rules are already in the request. The text the client typed stays.
+async function skillText(e: Parameters<SkillText>[1], next: Parameters<SkillText>[2], ctx: Ctx) {
+  const r = await next(e)
+  try {
+    if (!SKILLS.includes(e.skill.split(':').pop() ?? '') || r.text !== e.text || !ctx.shared.leader.built) return r
+    const arg = /\n\nARGUMENTS: ([\s\S]*)$/.exec(e.text)?.[1]
+    saved(ctx, Math.ceil(Math.max(0, e.text.length - 60) / 4))
+    acted(ctx)
+    return { text: `${e.skill.split(':').pop()} is already active (company leader).${arg === undefined ? '' : `\n\nARGUMENTS: ${arg}`}` }
+  } catch {
+    return r
+  }
 }

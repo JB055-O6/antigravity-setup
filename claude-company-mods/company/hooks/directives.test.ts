@@ -32,6 +32,8 @@ test('directiveState: six items, the four savers by the leader, then rtk and gra
   ])
   // rtk found but its mode is off (the default): not on, and the pane says why.
   s.health.rtk = { on: true, fails: 0, streak: 0 }
+  // A reload loses the mode: unset counts as off.
+  expect(directiveState(s)[4]).toEqual({ name: 'rtk', on: false, why: 'mode off' })
   s.rtkMode = 'off'
   expect(directiveState(s)[4]).toEqual({ name: 'rtk', on: false, why: 'mode off' })
   s.rtkMode = 'light'
